@@ -1,0 +1,102 @@
+# Red Button
+
+Hold it. Say it. Let go.
+
+Website: [red-button.vinspee.me](https://red-button.vinspee.me)
+
+Red Button turns the red key on the side of a Unihertz Titan 2 into a talk button. Hold it in any text field, say something, and let go: the words are typed there, and your own keyboard stays. Press it anywhere else and your assistant opens over the screen; press it again and it closes.
+
+The words are recognized on the phone. The app does not have Android's internet permission, so it has no way to send your voice anywhere.
+
+It is written in [Blood](https://github.com/anomalyco/blood). The only Java is four three-line classes with the names that Android looks for, and glue that the build generates.
+
+## What it needs
+
+- A **Unihertz Titan 2**. That is the only phone it has been tried on. It listens for key code 401, or for `android.intent.action.PTT.down` and `.up`, so another phone with such a key may work.
+- Android 13 or later, and a 64-bit ARM processor with the ARMv8.2 dot product and half-precision instructions. It crashes without them.
+- A computer with [adb](https://developer.android.com/tools/releases/platform-tools), once, for the setup.
+- English. The model also knows Russian and Ukrainian, but the app asks it for English.
+
+## Install
+
+1. On the phone, turn on Developer options and USB debugging, and connect it to the computer.
+2. Download [red-button.apk](https://github.com/VinSpee/red-button/releases/latest/download/red-button.apk) and [setup.sh](https://github.com/VinSpee/red-button/releases/latest/download/setup.sh).
+3. In the folder with both files, run:
+
+```sh
+adb install red-button.apk
+adb shell < setup.sh
+```
+
+On Windows, run the second line in Command Prompt; PowerShell has no `<`.
+
+`setup.sh` allows the microphone, turns on the app's accessibility service, and changes two of the phone's settings for the red button. It is short; read it first. Then hold the red button in a text field and talk.
+
+To undo all of it, run `adb shell < remove.sh` with [remove.sh](remove.sh).
+
+## The button
+
+| Where you are | Tap | Hold |
+| --- | --- | --- |
+| In a text field | nothing | dictates until you let go |
+| Anywhere else | opens your default assistant over the screen, or closes it | the same as a tap |
+| With the screen off | nothing | nothing |
+
+The assistant is the one chosen under Default apps. It has been tried with Gemini.
+
+## How fast it is
+
+Measured on one Titan 2 (Dimensity 7300), with recorded sentences played into the app's own recognizer at the speed of speech.
+
+| | |
+| --- | --- |
+| Press until the microphone hears | about 125 to 160 ms |
+| Let go until the words are ready, 2 s of speech | 150 to 230 ms |
+| 7 s of speech | 125 to 295 ms |
+| 23 s of speech | 115 to 400 ms |
+| Loading the model, once | 0.3 s |
+| Size of the app, model included | 36 MB |
+
+Of that wait, 120 ms is on purpose: it keeps listening for the end of the last word. Most of the time before the microphone hears is the phone switching it on.
+
+On 90 clips of synthetic speech, two thirds of them with noise added, it got about 3.8% of 942 words wrong. Real voices will differ.
+
+## How it works
+
+- `app/src/service.blood` gets the key through an accessibility service, which can also type into a text field without being the keyboard (Android 13).
+- `app/src/mic.blood` records on a thread of its own, from the instant of the press.
+- `app/src/listen.blood` feeds the recognizer while you speak, so that little is left to do when you let go. When the key comes up in a silence, it starts on the end at once and does not wait for the 120 ms.
+- `app/src/brain.blood` decides where the words go, and what a press means.
+- `app/src/overlay.blood` is an activity with nothing to see. Android lets only the app in front call up the assistant's overlay, so this one is in front for half a second.
+- `packages/blood-stt` is a changed copy of [blood-stt](https://github.com/forktheseguys/blood-stt), which runs the [TinyASR](https://github.com/dkaraush/tinyasr) model. [CHANGES.md](packages/blood-stt/CHANGES.md) lists the changes.
+
+**The half second.** The Titan 2 can send its red button to an app as a push-to-talk broadcast. Android delivers those 500 ms late to an app that is not on the screen, both for the press and for the release. `setup.sh` switches the phone to letting the key itself through, which has no such delay.
+
+## What the accessibility service can see
+
+Android warns that an accessibility service can read the screen and watch keys. This one asks for the red key, for the name of the app whose window comes to the front, and for the kinds of windows that are open, to know whether the assistant is on the screen and whether a keyboard is. It does not read what is in them, and keeps none of it. It does save one line about the last dictation, with how long it took and not what was said. If there is no text field to type into, the words appear in a message on the screen and in the phone's own log.
+
+## Limits
+
+- An app that hides its text fields from accessibility services gets the assistant where it should get dictation.
+- A tap shorter than about a quarter of a second types nothing.
+- If the red button does nothing at all, check that Red Button is still on under Accessibility settings.
+- The app is not on Google Play and not registered with Google's developer verification.
+
+## Build it yourself
+
+On Linux; the packages it needs are listed at the top of the script. Everything else is downloaded and checked against a SHA-256 or a commit.
+
+```sh
+tools/build.sh
+```
+
+It writes `out/red-button-unsigned.apk`. Sign it with a key of your own. Android will not install it over a copy signed with another key.
+
+`tools/build.sh --tests` makes a build that runs the recognizer and the service on a phone without installing anything; [tools/phone-tests](tools/phone-tests/README.md) says how.
+
+## Thanks and license
+
+It started from `voiceptt` in [bones7456/titan2e](https://github.com/bones7456/titan2e), which worked out how to hear the red button and type through accessibility.
+
+Red Button is under the [GNU General Public License, version 3](LICENSE) or later, because the recognizer is. [THIRD-PARTY.md](THIRD-PARTY.md) names everything it is made from.

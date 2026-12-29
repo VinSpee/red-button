@@ -1,0 +1,63 @@
+//! Calls up the default assistant over whatever is on the screen. Android does that only for the app
+//! in front, so this one is in front for a moment, with nothing to see.
+namespace ptt
+
+const SHOW: i32 = 1
+const LEAVE: i32 = 2
+/// Attempts, 25 ms apart, until our window counts as visible.
+const ATTEMPTS: i32 = 30
+
+@java.extend("android.app.Activity")
+@java.override(on_create: "before", on_window_focus_changed: "before")
+pub struct Overlay { pub handler: u64, pub asked: bool }
+
+pub fn Overlay.default() -> Overlay { Overlay { handler: 0, asked: false } }
+
+@java.extend("android.os.Handler.Callback")
+@java.override(handle_message)
+pub struct Caller { pub activity: ns.android.runtime.WeakRef, pub attempts: i32 }
+
+pub fn Overlay.on_create(mut o: Overlay, this: android.app.Activity, state: Option<android.os.Bundle>) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+    let _ = state
+    // also over the lock screen, as the power key does; the assistant knows what it may do there
+    this.get_window()?.add_flags(0x80000)?
+    let c = Caller { activity: ns.android.runtime.Jni.new_weak_ref(this.as_raw())?, attempts: 0 }.into_java()?
+    let h = android.os.Handler.new_looper_callback(android.os.Looper.get_main_looper()?, c)?
+    o.handler = ns.android.runtime.Jni.new_global_ref(h.as_raw())?.raw
+}
+
+pub fn Overlay.on_window_focus_changed(mut o: Overlay, this: android.app.Activity, focus: bool) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+    let _ = this
+    if !focus || o.asked || o.handler == 0 { return }
+    o.asked = true
+    let _ = android.os.Handler.from_raw(o.handler).send_empty_message(SHOW)?
+}
+
+pub fn Caller.handle_message(mut c: Caller, this: android.os.Handler_Callback, msg: android.os.Message) -> bool needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+    let _ = this
+    let .Some(raw) = c.activity.upgrade()? else { return true }
+    let a = android.app.Activity.from_raw(raw)
+    if msg.field_what()? == LEAVE {
+        a.finish()?
+        return true
+    }
+    let args = android.os.Bundle.new()?
+    // as if the power key had been held: that one listens at once
+    args.put_int("invocation_type", 6)?
+    args.put_long("invocation_time_ms", android.os.SystemClock.elapsed_realtime()?)?
+    let ok = try { a.show_assist(args)? } catch { _ => false }
+    let h = msg.get_target()?
+    if ok {
+        log("assistant overlay, attempt ${c.attempts + 1}")?
+        // stays until the assistant has looked at the screen
+        let _ = h.send_empty_message_delayed(LEAVE, 500)?
+    } else if c.attempts < ATTEMPTS {
+        c.attempts += 1
+        let _ = h.send_empty_message_delayed(SHOW, 25)?
+    } else {
+        log("no overlay; opening the assistant's app")?
+        let _ = open_assistant(a.as_context())?
+        a.finish()?
+    }
+    true
+}

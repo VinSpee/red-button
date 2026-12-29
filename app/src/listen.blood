@@ -1,0 +1,103 @@
+//! The thread that recognizes: hears a press while it is held, and writes it out when it ends.
+namespace ptt
+
+const MODEL: str = "assets/en-ru-uk.tzf.gz"
+const VAD: str = "assets/silero_vad.onnx.gz"
+
+@java.extend("java.lang.Runnable")
+@java.override(run)
+pub struct Ears { pub hub: i64, pub apk: str }
+
+pub fn Ears.run(mut e: Ears, this: java.lang.Runnable) needs { ns.android.runtime.Jni, ptt.machine.C, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } fails { ns.android.runtime.JavaError } {
+    let _ = this
+    android.os.Process.set_thread_priority(-8)?
+    ptt.machine.settle()
+    with_hub(e.hub) { h => listen(h, e.apk) }
+}
+
+fn unpack(z: [u8], name: str) -> Vec<u8> fails { ears.tensors.Wrong } {
+    let .Some((a, b)) = ptt.apk.find(z, name) else { fail ears.tensors.Wrong { why: "$name is missing" } }
+    std.compress.gzip.decompress(z[a..b], 256 << 20) catch { _ => fail ears.tensors.Wrong { why: "$name is damaged" } }
+}
+
+fn load(path: str) -> ears.session.Models needs { std.sys.Fs, std.tasks.Tasks } fails { ears.tensors.Wrong } {
+    let z = std.sys.Fs.read(path) catch { _ => fail ears.tensors.Wrong { why: "cannot read the app's own file" } }
+    let vad = ears.vad.Vad.from_onnx(unpack(z, VAD)?)?
+    let asr = unpack(z, MODEL)?
+    ears.session.Models { asr: ears.model.Model.load(asr)?, vad }
+}
+
+fn ms_since(t: u64) -> u64 { (std.perf.now_ns() - t) / 1000000 }
+
+fn listen(h: Hub, apk: str) needs { ns.android.runtime.Jni, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } {
+    let t0 = std.perf.now_ns()
+    let m = load(apk) catch { e => {
+        let _ = h.said.send(Said { press: 0, text: "", secs: 0.0, took_ms: 0, at_ns: 0, problem: "speech model: ${e.why}" })
+        tell(h, SAID, 0)
+        // every press still gets its answer
+        loop {
+            let c = h.chunks.recv() catch { _ => return }
+            if c.last {
+                let _ = h.said.send(Said { press: c.press, text: "", secs: 0.0, took_ms: 0, at_ns: 0, problem: "speech model: ${e.why}" })
+                tell(h, SAID, c.press)
+            }
+        }
+    } }
+    let lang = ears.voice.language_of(m, "en") ?? 0
+    h.ready.store(true, NOW)
+    tell(h, READY, ms_since(t0))
+    let voice = ears.voice.Voice.held(m, lang)
+    let press: u64 = 0
+    let done: u64 = 0
+    let samples: u64 = 0
+    let next: Option<Chunk> = .None
+    loop {
+        let c = match std.mem.take(mut next) {
+            .Some(c) => c
+            .None => h.chunks.recv() catch { _ => return }
+        }
+        if c.press == done { continue }
+        if c.press != press && press != done {
+            // a new press before the end of the last one was told: its words first
+            next = .Some(c)
+            c = Chunk { press, sound: Vec.new(), last: true, broken: false }
+        }
+        if c.press != press {
+            press = c.press
+            samples = 0
+            voice = ears.voice.Voice.held(m, lang)
+        }
+        // everything that came meanwhile, so as not to fall behind
+        while !c.last && next is .None {
+            match h.chunks.try_recv() {
+                .Ok(d) => {
+                    if d.press != press {
+                        next = .Some(d)
+                        break
+                    }
+                    c.sound.append_copy(d.sound)
+                    c.last = d.last
+                    c.broken = d.broken
+                }
+                .Err(_) => break
+            }
+        }
+        samples += c.sound.len()
+        let up = h.released.load(NOW) == press
+        voice.hurry(c.last || up)
+        let _ = voice.hear(m, c.sound)
+        // the key is up and so is the voice: no need to wait for the rest
+        if !c.last && !(up && voice.at_rest()) {
+            if up { voice.guess(m) }
+            continue
+        }
+        let t = std.perf.now_ns()
+        let _ = voice.end(m)
+        done = press
+        // the model needs a moment of sound to go by; less is a slip of the finger
+        let text = if samples < RATE / 4 { "" } else { voice.words() }
+        let problem = if c.broken && samples == 0 { "could not open the microphone" } else { "" }
+        let _ = h.said.send(Said { press, text, secs: samples.to_f64() / RATE.to_f64(), took_ms: ms_since(t), at_ns: std.perf.now_ns(), problem })
+        tell(h, SAID, press)
+    }
+}

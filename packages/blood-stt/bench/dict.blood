@@ -1,0 +1,66 @@
+//! Dictation as the app does it: `dict <recognizer> <voice detector> <runs> <wav>...`.
+//! For each file: words all at once, then live in steps of 100 ms, and how long the end took.
+namespace bench.dict
+
+fn ms(ns: u64) -> str { "${ns / 1000000}.${ns / 100000 % 10}" }
+
+pub fn main() needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock } fails { std.sys.IoError, ears.tensors.Wrong } {
+    let a = std.os.args()
+    provide { std.tasks.PoolTasks, ears.par.Few(4) } {
+        let t0 = std.perf.now_ns()
+        let m = ears.voice.models(a[0], ears.voice.read(a[1])?)?
+        std.sys.Stdio.write_out("open ${ms(std.perf.now_ns() - t0)}\n")?
+        let .Some(l) = ears.voice.language_of(m, "en") else { return }
+        let runs = std.num.parse_u64(a[2]) catch { _ => 1 }
+        for f in a[3..] {
+            let x = ears.voice.sound(f)?
+            let whole = Vec.new<u64>()
+            let encs = Vec.new<u64>()
+            let fulls = Vec.new<u64>()
+            let ends = Vec.new<u64>()
+            let steps = Vec.new<u64>()
+            let quiet = Vec.new<u64>()
+            let one = ""
+            let two = ""
+            let three = ""
+            for _ in 0..runs {
+                let t = std.perf.now_ns()
+                let _ = m.asr.encode(x, l)
+                encs.push(std.perf.now_ns() - t)
+                t = std.perf.now_ns()
+                let _ = m.asr.full(x, l, 4)
+                fulls.push(std.perf.now_ns() - t)
+                t = std.perf.now_ns()
+                one = ears.whole.words(m, x, l, 4)
+                whole.push(std.perf.now_ns() - t)
+                for silent in [true] {
+                    let v = if silent { ears.voice.Voice.held(m, l) } else { ears.voice.Voice.new(m, l) }
+                    let at = 0u64
+                    let start = std.perf.now_ns()
+                    while at < x.len() {
+                        let end = std.num.min(at + 1600, x.len())
+                        let _ = v.hear(m, x[at..end])
+                        at = end
+                    }
+                    let u = std.perf.now_ns()
+                    let _ = v.end(m)
+                    let w = std.perf.now_ns()
+                    if silent {
+                        three = v.words()
+                        quiet.push(w - u)
+                    } else {
+                        two = v.words()
+                        ends.push(w - u)
+                        steps.push(u - start)
+                    }
+                }
+            }
+            whole.sort()
+            encs.sort()
+            fulls.sort()
+            quiet.sort()
+            let h = runs / 2
+            std.sys.Stdio.write_out("$f med ${ms(whole[h])} | enc ${ms(encs[h])} full ${ms(fulls[h])} held-end ${ms(quiet[h])} | $one | $two | $three\n")?
+        }
+    }
+}

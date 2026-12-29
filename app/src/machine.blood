@@ -1,0 +1,43 @@
+//! Settings of the machine that Android has no classes for.
+namespace ptt.machine
+
+pub extern service C {
+    fn affinity(pid: i32, size: u64, @ptr mask: [u64]) -> i32 = "sched_setaffinity";
+    fn malloc_option(what: i32, value: i32) -> i32 = "mallopt";
+}
+
+/// The fast cores, as a mask, from the text of /proc/cpuinfo: all but the small in-order designs
+/// (Cortex-A53, A55, A510, A520), or none if they are all alike.
+pub fn big_cores(info: str) -> u64 {
+    let mask: u64 = 0
+    let small = false
+    let cpu: u64 = 0
+    for line in info.split("\n") {
+        if line.starts_with("processor") {
+            let n = line.split(":")
+            if n.len() == 2 { cpu = std.num.parse_u64(n[1].trim()) catch { _ => 64 } }
+        }
+        if line.starts_with("CPU part") && cpu < 64 {
+            if line.contains("0xd03") || line.contains("0xd05") || line.contains("0xd46") || line.contains("0xd80") {
+                small = true
+            } else {
+                mask = mask | (1u64 << cpu)
+            }
+        }
+    }
+    if small { mask } else { 0 }
+}
+
+/// This thread, and those it starts, stay on the fast cores. Memory given back is kept for the next
+/// step instead of being returned to the system each time.
+pub fn settle() needs { std.sys.Fs, C } {
+    let info = std.sys.Fs.read_text("/proc/cpuinfo") catch { _ => "" }
+    let mask = big_cores(info)
+    if mask != 0 { let _ = C.affinity(0, 8, [mask]) }
+    let _ = C.malloc_option(-100, 1)
+}
+
+test "the small cores are left out" {
+    assert big_cores("processor\t: 0\nCPU part\t: 0xd05\n\nprocessor\t: 4\nCPU part\t: 0xd41\nprocessor\t: 5\nCPU part\t: 0xd41\n") == 48
+    assert big_cores("processor\t: 0\nCPU part\t: 0xd41\n") == 0
+}

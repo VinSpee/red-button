@@ -1,0 +1,31 @@
+//! Files stored in the APK, read straight from it.
+namespace ptt.apk
+
+fn u16_at(b: [u8], at: u64) -> u64 { b[at].to_u64() | (b[at + 1].to_u64() << 8) }
+fn u32_at(b: [u8], at: u64) -> u64 { u16_at(b, at) | (u16_at(b, at + 2) << 16) }
+
+/// Where file `name`, stored without compression, begins and ends in zip archive `z`.
+pub fn find(z: [u8], name: str) -> Option<(u64, u64)> {
+    if z.len() < 22 { return .None }
+    let e = z.len() - 22
+    while u32_at(z, e) != 0x06054b50 {
+        if e == 0 || z.len() - e > 65600 { return .None }
+        e -= 1
+    }
+    let at = u32_at(z, e + 16)
+    for _ in 0..u16_at(z, e + 10) {
+        if at + 46 > z.len() || u32_at(z, at) != 0x02014b50 { return .None }
+        let n = u16_at(z, at + 28)
+        if at + 46 + n > z.len() { return .None }
+        if n == name.len() && z[at + 46..at + 46 + n] == std.bytes.of_str(name) {
+            let h = u32_at(z, at + 42)
+            let size = u32_at(z, at + 20)
+            if u16_at(z, at + 10) != 0 || h + 30 > z.len() { return .None }
+            let from = h + 30 + u16_at(z, h + 26) + u16_at(z, h + 28)
+            if from + size > z.len() { return .None }
+            return .Some((from, from + size))
+        }
+        at += 46 + n + u16_at(z, at + 30) + u16_at(z, at + 32)
+    }
+    .None
+}

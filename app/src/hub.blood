@@ -1,0 +1,89 @@
+//! What the threads share: the main thread (keys and typing), one that records, one that recognizes.
+namespace ptt
+
+pub const RATE: u64 = 16000
+
+/// Sound of one press of the key, in order. `last`: there is no more; `broken`: the microphone failed.
+pub struct Chunk {
+    pub press: u64
+    pub sound: Vec<f32>
+    pub last: bool
+    pub broken: bool
+}
+
+/// What a press turned into. `secs`: of sound; `took`: from the end of the sound to the words.
+pub struct Said {
+    pub press: u64
+    pub text: str
+    pub secs: f64
+    pub took_ms: u64
+    pub at_ns: u64
+    pub problem: str
+}
+
+pub struct Hub {
+    pub chunks: std.sync.Channel<Chunk>
+    pub said: std.sync.Channel<Said>
+    /// Lets the recording thread look at `target` again.
+    pub wake: std.sync.Semaphore
+    /// The press being recorded; 0: none.
+    pub target: std.sync.Atomic<u64>
+    /// The last press, and the last one whose key came up again.
+    pub press: std.sync.Atomic<u64>
+    pub released: std.sync.Atomic<u64>
+    pub down_ns: std.sync.Atomic<u64>
+    pub up_ns: std.sync.Atomic<u64>
+    pub live_ns: std.sync.Atomic<u64>
+    /// The loudest sample of the press, of 32768.
+    pub peak: std.sync.Atomic<u32>
+    /// The android.os.Handler of the main thread, as a global reference; 0: no service is running.
+    pub handler: std.sync.Atomic<u64>
+    pub ready: std.sync.Atomic<bool>
+    /// Since when the assistant's overlay is open; 0: it is not.
+    pub overlay_ns: std.sync.Atomic<u64>
+}
+
+const HUB: std.hot.BoxKey<std.sync.Shared<Hub>> = std.hot.box_key<std.sync.Shared<Hub>>()
+
+pub const NOW: std.sync.Ordering = .SeqCst
+
+pub fn Hub.new() -> Hub {
+    Hub {
+        chunks: std.sync.Channel.unbounded<Chunk>(), said: std.sync.Channel.unbounded<Said>(), wake: std.sync.Semaphore.new(0),
+        target: std.sync.Atomic.new(0u64), press: std.sync.Atomic.new(0u64), released: std.sync.Atomic.new(0u64),
+        down_ns: std.sync.Atomic.new(0u64), up_ns: std.sync.Atomic.new(0u64), live_ns: std.sync.Atomic.new(0u64),
+        peak: std.sync.Atomic.new(0u32), handler: std.sync.Atomic.new(0u64), ready: std.sync.Atomic.new(false), overlay_ns: std.sync.Atomic.new(0u64),
+    }
+}
+
+/// A hub that lives as long as the process, as a number that Java objects can carry.
+pub fn make_hub() -> i64 {
+    match move std.hot.try_box_new_shared_with_key(std.sync.Shared.new(Hub.new()), HUB) {
+        .Ok(h) => h.to_i64()
+        .Err(h) => {
+            drop_hub(move h)
+            0
+        }
+    }
+}
+
+pub fn drop_hub(move h: std.sync.Shared<Hub>) {
+    std.sync.Shared.release_with<Hub>(move h) { move x =>
+        let Hub { chunks, said, .. } = move x
+        std.sync.Channel.release(move chunks)
+        std.sync.Channel.release(move said)
+    }
+}
+
+/// Does something with hub `h`, if it is one.
+pub fn with_hub(h: i64, body: (Hub) -> ()) {
+    if h == 0 { return }
+    let got = std.hot.try_with_box(h.to_u64()) { c => std.sync.Shared.share<Hub>(c) }
+    match move got {
+        .Some(s) => {
+            s.with { x => body(x) }
+            drop_hub(move s)
+        }
+        .None => ()
+    }
+}

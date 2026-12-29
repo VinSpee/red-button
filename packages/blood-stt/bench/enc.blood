@@ -1,0 +1,20 @@
+//! `enc <recognizer> <voice detector> <runs> <wav>`: only the encoder.
+namespace bench.enc
+pub fn main() needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, ears.tensors.Wrong } {
+    let a = std.os.args()
+    provide { std.tasks.PoolTasks, ears.par.Few(4) } {
+        let m = ears.voice.models(a[0], ears.voice.read(a[1])?)?
+        let runs = std.num.parse_u64(a[2]) catch { _ => 1 }
+        let x = ears.voice.sound(a[3])?
+        let .Some((enc, te)) = m.asr.encode(x, 0) else { return }
+        let all = Vec.new<u64>()
+        let n = 0u64
+        for _ in 0..runs {
+            let t = std.perf.now_ns()
+            if m.asr.encode(x, 0) is .Some((_, k)) { n = k }
+            all.push(std.perf.now_ns() - t)
+        }
+        all.sort()
+        std.sys.Stdio.write_out("frames $te tokens $n med us ${all[runs / 2] / 1000} context ${m.asr.context} outs ${m.asr.outs[0].l.n()} jd ${m.asr.j_enc.n()} dur ${m.asr.dur is .Some(_)} lstm ${m.asr.lstm is .Some(_)}\n")?
+    }
+}

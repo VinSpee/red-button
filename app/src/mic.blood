@@ -1,0 +1,124 @@
+//! The thread that records: from the instant of a press until told otherwise, straight to the hub.
+namespace ptt
+
+/// Sound is read 10 ms at a time.
+const STEP: i32 = 320
+
+@java.extend("java.lang.Runnable")
+@java.override(run)
+pub struct Mic { pub hub: i64 }
+
+pub fn Mic.run(mut m: Mic, this: java.lang.Runnable) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+    let _ = this
+    android.os.Process.set_thread_priority(-19)?
+    let buf = java.nio.ByteBuffer.allocate_direct(STEP)?
+    let _ = buf.order_byte_order(java.nio.ByteOrder.LITTLE_ENDIAN()?)?
+    with_hub(m.hub) { h => record(h, buf) }
+}
+
+fn open() -> u64 needs { ns.android.runtime.Jni } {
+    try {
+        // 6: for speech recognition; 16 kHz, one channel, 16 bits, room for a second
+        let r = android.media.AudioRecord.new(6, 16000, 16, 2, 32000)?
+        let g = ns.android.runtime.Jni.new_global_ref(r.as_raw())?.raw
+        if r.get_state()? == 1 { g } else {
+            r.release()?
+            0
+        }
+    } catch { _ => 0 }
+}
+
+/// Starts recording; false: it does not.
+fn begin(rec: u64) -> bool needs { ns.android.runtime.Jni } {
+    if rec == 0 { return false }
+    try {
+        let r = android.media.AudioRecord.from_raw(rec)
+        r.start_recording()?
+        r.get_recording_state()? == 3
+    } catch { _ => false }
+}
+
+fn close(rec: u64) needs { ns.android.runtime.Jni } {
+    if rec == 0 { return }
+    let _ = try { android.media.AudioRecord.from_raw(rec).release()? } catch { _ => () }
+    ns.android.runtime.Jni.delete_global_ref(ns.android.runtime.GlobalRef { raw: rec })
+}
+
+/// 10 ms of sound, or nothing when the microphone fails.
+fn step(rec: u64, buf: java.nio.ByteBuffer, h: Hub) -> Vec<f32> needs { ns.android.runtime.Jni } {
+    let out = Vec.with_capacity<f32>(160)
+    let n = try { android.media.AudioRecord.from_raw(rec).read(buf, STEP)? } catch { _ => -1 }
+    let peak: u32 = 0
+    for i in 0..n / 8 {
+        let four = try { buf.get_long_int(8 * i)? } catch { _ => 0i64 }
+        for k in 0..4 {
+            let u = ((four >> (16 * k).to_i64()) & 65535).to_i32()
+            let v = if u > 32767 { u - 65536 } else { u }
+            let a = v.abs().to_u32()
+            if a > peak { peak = a }
+            out.push(v.to_f32() / 32768.0)
+        }
+    }
+    if peak > h.peak.load(NOW) { h.peak.store(peak, NOW) }
+    out
+}
+
+fn record(h: Hub, buf: java.nio.ByteBuffer) needs { ns.android.runtime.Jni } {
+    let rec = open() // ahead of time, but not recording
+    let seen: u64 = 0
+    while true {
+        h.wake.acquire(1)
+        let id = h.target.load(NOW)
+        if id == 0 {
+            // over before it began: say so, as somebody waits for it
+            let p = h.press.load(NOW)
+            if p != seen { let _ = h.chunks.send(Chunk { press: p, sound: Vec.new(), last: true, broken: false }) }
+            seen = p
+            continue
+        }
+        let ok = begin(rec)
+        if !ok {
+            // stale, after the audio service started again: once more
+            close(rec)
+            rec = open()
+            ok = begin(rec)
+        }
+        let first = true
+        loop {
+            let sound = if ok { step(rec, buf, h) } else { Vec.new<f32>() }
+            let broken = sound.len() == 0
+            if broken { let _ = h.target.compare_exchange(id, 0, NOW, NOW) }
+            if first && !broken {
+                first = false
+                h.live_ns.store(std.perf.now_ns(), NOW)
+                tell(h, LIVE, id)
+            }
+            let now = h.target.load(NOW)
+            let _ = h.chunks.send(Chunk { press: id, sound: move sound, last: now != id, broken })
+            seen = id
+            if now == 0 { break }
+            if now != id {
+                id = now
+                first = true
+            }
+        }
+        if ok {
+            let _ = try { android.media.AudioRecord.from_raw(rec).stop()? } catch { _ => () }
+        } else {
+            close(rec)
+            rec = 0
+        }
+    }
+}
+
+/// Sends a message to the main thread.
+pub fn tell(h: Hub, what: i32, press: u64) needs { ns.android.runtime.Jni } {
+    let to = h.handler.load(NOW)
+    if to == 0 { return }
+    let _ = try {
+        let x = android.os.Handler.from_raw(to)
+        let msg = x.obtain_message_int_int_int(what, press.to_i32(), 0)?
+        let _ = x.send_message(msg)?
+        ns.android.runtime.Jni.delete_local_ref(msg.as_raw())
+    } catch { _ => () }
+}

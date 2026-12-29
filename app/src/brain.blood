@@ -1,0 +1,446 @@
+//! The main thread: what the key means, and where the words go.
+namespace ptt
+
+pub const DOWN: i32 = 1
+pub const UP: i32 = 2
+pub const STOP: i32 = 3
+pub const LIVE: i32 = 4
+pub const SAID: i32 = 5
+pub const READY: i32 = 6
+pub const CHECK: i32 = 7
+pub const BUZZ_TWICE: i32 = 8
+pub const TYPE_AGAIN: i32 = 9
+pub const SHOW_KEYBOARD: i32 = 10
+pub const START: i32 = 11
+pub const ASSIST: i32 = 12
+pub const CLOSE: i32 = 13
+pub const CLOSED: i32 = 14
+
+/// A press shorter than this is a tap: too short for a word.
+const TAP_MS: u64 = 300
+
+/// Recorded after the key came up, so that the last syllable is not cut.
+const TAIL_MS: i64 = 120
+const CHECK_MS: i64 = 400
+/// How long to wait for the text field when typing through our own input method.
+const PATIENCE_MS: u64 = 3000
+const OUR_IME: str = "me.vinspee.redbutton/.VoiceIME"
+const KEYBOARD_PX: i32 = 250
+
+@java.extend("android.os.Handler.Callback")
+@java.override(handle_message)
+pub struct Brain {
+    pub hub: i64
+    pub service: u64
+    /// The last press whose words have come, or were none.
+    pub answered: u64
+    /// Our input method is the current one; words that wait for it, since when.
+    pub switched: bool
+    pub pending: str
+    pub since: u64
+}
+
+pub fn Brain.handle_message(mut b: Brain, this: android.os.Handler_Callback, msg: android.os.Message) -> bool needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+    let _ = this
+    // an error here must not take the whole service down
+    try { b.handle(msg.field_what()?, msg.field_arg1()?.to_u64())? } catch { e => complain(e.format()) }
+    true
+}
+
+pub fn complain(text: str) needs { ns.android.runtime.Jni } {
+    let _ = try { android.util.Log.w("REDBUTTON", text)? } catch { _ => 0 }
+}
+
+fn Brain.handle(mut b: Brain, what: i32, press: u64) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+    if what == DOWN { b.down(press)? }
+    else if what == UP { b.later_with(STOP, press, TAIL_MS)? }
+    else if what == STOP { with_hub(b.hub) { h => let _ = h.target.compare_exchange(press, 0, NOW, NOW) } }
+    else if what == LIVE { b.live(press)? }
+    else if what == SAID { b.said()? }
+    else if what == READY { log("model ready in $press ms")? }
+    else if what == CHECK { b.check(press)? }
+    else if what == BUZZ_TWICE { b.buzz_twice()? }
+    else if what == TYPE_AGAIN { b.type_through_ime()? }
+    else if what == SHOW_KEYBOARD { b.show_mode(0)? }
+    else if what == ASSIST { b.assist()? }
+    else if what == CLOSE { let _ = b.close_overlay()? }
+    else if what == CLOSED { if b.assistant_in_front() { b.go_back()? } }
+    else if what == START {
+        // the last run ended in the middle of a switch: put the keyboard back
+        b.switched = b.current_ime()? == OUR_IME
+        b.restore_ime()?
+        b.show_mode(0)?
+    }
+}
+
+/// For calls that may well answer null: that is no error.
+pub fn unless_null(move e: ns.android.runtime.JavaError) fails { ns.android.runtime.JavaError } {
+    if e is .NullRef { .. } { return }
+    fail e
+}
+
+pub fn set_property(key: str, value: str) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+    let _ = try { java.lang.System.set_property(key, value)? } catch { e => {
+        unless_null(move e)?
+        ""
+    } }
+}
+
+/// Our input method, if it runs.
+fn our_ime() -> u64 needs { ns.android.runtime.Jni } {
+    try { java.lang.System.get_properties()?.get(text_object("redbutton.ime")?)?.as_raw() } catch { _ => 0 }
+}
+
+/// Any object as a text, as Java's toString gives it.
+pub fn text_of(o: ns.android.runtime.JavaObject) -> str needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+    let none = ns.android.runtime.UNSLOTTED
+    let raw = ns.android.runtime.Jni.call_obj(none, none, "java/lang/Object", o.raw, "toString", "()Ljava/lang/String;", [])?
+    let s = ns.android.runtime.Jni.read_string(raw)?
+    ns.android.runtime.Jni.delete_local_ref(raw)
+    s
+}
+
+/// A text, for methods that take any object.
+pub fn text_object(s: str) -> ns.android.runtime.JavaObject needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+    ns.android.runtime.JavaObject.from_raw(ns.android.runtime.Jni.new_string(s)?)
+}
+
+pub fn log(text: str) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+    let _ = android.util.Log.i("REDBUTTON", text)?
+}
+
+fn Brain.context(b: Brain) -> android.content.Context { android.content.Context.from_raw(b.service) }
+
+fn prefs(c: android.content.Context) -> android.content.SharedPreferences needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+    c.get_shared_preferences("redbutton", 0)?
+}
+
+fn remember(c: android.content.Context, key: str, value: str) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+    prefs(c)?.edit()?.put_string(key, value)?.apply()?
+}
+
+/// Every press has its words.
+fn Brain.idle(b: Brain) -> bool {
+    let last: u64 = 0
+    with_hub(b.hub) { h => last = h.press.load(NOW) }
+    b.answered >= last
+}
+
+fn Brain.handler(b: Brain) -> android.os.Handler {
+    let raw: u64 = 0
+    with_hub(b.hub) { h => raw = h.handler.load(NOW) }
+    android.os.Handler.from_raw(raw)
+}
+
+fn Brain.later(b: Brain, what: i32, ms: i64) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+    let _ = b.handler().send_empty_message_delayed(what, ms)?
+}
+
+fn Brain.later_with(b: Brain, what: i32, press: u64, ms: i64) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+    let x = b.handler()
+    let _ = x.send_message_delayed(x.obtain_message_int_int_int(what, press.to_i32(), 0)?, ms)?
+}
+
+// ---- the key; the microphone starts here, before anything else happens
+
+pub fn key_down(hub: i64) needs { ns.android.runtime.Jni } {
+    with_hub(hub) { h =>
+        let last = h.press.load(NOW)
+        // held already: the key repeats, or came both as a key and as a broadcast
+        if h.released.load(NOW) != last { return }
+        let id = last + 1
+        h.down_ns.store(std.perf.now_ns(), NOW)
+        h.peak.store(0, NOW)
+        h.live_ns.store(0, NOW)
+        h.press.store(id, NOW)
+        h.target.store(id, NOW)
+        h.wake.release(1)
+        tell(h, DOWN, id)
+    }
+}
+
+pub fn key_up(hub: i64) needs { ns.android.runtime.Jni } {
+    with_hub(hub) { h =>
+        let id = h.press.load(NOW)
+        if h.released.load(NOW) == id { return }
+        h.up_ns.store(std.perf.now_ns(), NOW)
+        h.released.store(id, NOW)
+        tell(h, UP, id)
+        // held, it dictates into the assistant's own field; tapped, it closes the assistant
+        if h.overlay_ns.load(NOW) != 0 && (h.up_ns.load(NOW) - h.down_ns.load(NOW)) / 1000000 < TAP_MS { tell(h, CLOSE, id) }
+    }
+}
+
+/// The key went down: dictation where text can go, the phone's assistant where it cannot.
+pub fn pressed(hub: i64, service: u64) needs { ns.android.runtime.Jni } {
+    if in_text_field(service) { key_down(hub) } else { with_hub(hub) { h => tell(h, ASSIST, 0) } }
+}
+
+/// Android gives no connection when nothing that is focused takes text. When in doubt: yes, as the
+/// words then still have another way in.
+fn in_text_field(service: u64) -> bool needs { ns.android.runtime.Jni } {
+    let s = android.accessibilityservice.AccessibilityService.from_raw(service)
+    let im = try { s.get_input_method()?.as_raw() } catch { _ => 0 }
+    if im == 0 { return true }
+    try { android.accessibilityservice.InputMethod.from_raw(im).get_current_input_started()? } catch { _ => true }
+}
+
+/// Calls the default assistant, whichever it is.
+fn Brain.assist(b: Brain) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+    let c = b.context()
+    let power = android.os.PowerManager.from_raw(c.get_system_service_string("power")?.as_raw())
+    // with the screen off it is a pocket, not a person
+    if !power.is_interactive()? { return }
+    if b.close_overlay()? { return }
+    b.vibrator()?.vibrate_vibration_effect(android.os.VibrationEffect.create_one_shot(20, 255)?)?
+    let i = android.content.Intent.new()?
+    let _ = i.set_class_name_string("me.vinspee.redbutton", "me.vinspee.redbutton.Overlay")?
+    // a new task, not among the recent ones, without an animation
+    let _ = i.add_flags(0x10810000)?
+    c.start_activity(i)?
+    overlay_is(b.hub, true)
+}
+
+pub fn overlay_is(hub: i64, open: bool) { with_hub(hub) { h => h.overlay_ns.store(if open { std.perf.now_ns() } else { 0 }, NOW) } }
+
+/// The package of the default assistant; "": none.
+fn assistant_app(c: android.content.Context) -> str needs { ns.android.runtime.Jni } {
+    let chosen = try { android.provider.Settings_Secure.get_string(c.get_content_resolver()?, "assistant")? } catch { _ => "" }
+    chosen.split("/")[0].clone()
+}
+
+fn Brain.assistant_in_front(b: Brain) -> bool needs { ns.android.runtime.Jni } {
+    let front = try { text_of(android.accessibilityservice.AccessibilityService.from_raw(b.service).get_root_in_active_window()?.get_package_name()?)? } catch { _ => "" }
+    front.len() > 0 && front == assistant_app(b.context())
+}
+
+fn Brain.go_back(b: Brain) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+    let _ = android.accessibilityservice.AccessibilityService.from_raw(b.service).perform_global_action(1)?
+}
+
+/// Closes the assistant's overlay; false: it is not open.
+fn Brain.close_overlay(b: Brain) -> bool needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+    let open = false
+    with_hub(b.hub) { h => open = h.overlay_ns.load(NOW) != 0 }
+    if !open { return false }
+    overlay_is(b.hub, false)
+    if !b.assistant_in_front() { return false }
+    log("closing the assistant")?
+    b.go_back()?
+    // the first step back may only have closed its keyboard
+    b.later(CLOSED, 450)?
+    true
+}
+
+/// Another window came up: is the overlay there, or gone?
+pub fn window_changed(hub: i64, c: android.content.Context, app: str, class: str) needs { ns.android.runtime.Jni } {
+    // the system's own windows and ours say nothing
+    if app == "android" || app == "com.android.systemui" || app == "me.vinspee.redbutton" || app.len() == 0 { return }
+    if app == assistant_app(c) {
+        // opened some other way, such as with the power key
+        let name = std.text.lower(class)
+        if name.contains("overlay") || name.contains("floaty") { overlay_is(hub, true) }
+        return
+    }
+    let since: u64 = 0
+    with_hub(hub) { h => since = h.overlay_ns.load(NOW) }
+    // what was in front before it may still be heard while it opens; a keyboard belongs to it
+    if since == 0 || (std.perf.now_ns() - since) / 1000000 < 1500 { return }
+    let ime = try { android.provider.Settings_Secure.get_string(c.get_content_resolver()?, "default_input_method")? } catch { _ => "" }
+    if !ime.starts_with("$app/") { overlay_is(hub, false) }
+}
+
+/// For assistants without an overlay: opens their app instead, listening if it can.
+pub fn open_assistant(c: android.content.Context) -> bool needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+    let app = assistant_app(c)
+    for what in ["VOICE_ASSIST", "ASSIST", "VOICE_COMMAND"] {
+        let done = try {
+            let i = android.content.Intent.new_string("android.intent.action.$what")?
+            let _ = i.add_flags(0x10000000)?
+            if app.len() > 0 { let _ = i.set_package(app)? }
+            c.start_activity(i)?
+            true
+        } catch { _ => false }
+        if done {
+            log("assistant: $app, $what")?
+            return true
+        }
+    }
+    android.widget.Toast.make_text(c, "No assistant answers; choose one in Default apps", 1)?.show()?
+    false
+}
+
+fn held(h: Hub, press: u64) -> bool { h.press.load(NOW) == press && h.released.load(NOW) != press }
+
+fn Brain.down(mut b: Brain, press: u64) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+    b.later_with(CHECK, press, CHECK_MS)?
+    if prefs(b.context())?.get_boolean("mic_needs_ime", false)? { b.switch_ime()? }
+}
+
+fn Brain.live(mut b: Brain, press: u64) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+    let buzz = false
+    let ms: u64 = 0
+    with_hub(b.hub) { h =>
+        buzz = held(h, press)
+        ms = (h.live_ns.load(NOW) - h.down_ns.load(NOW)) / 1000000
+    }
+    log("mic live $ms ms after press")?
+    if buzz { b.vibrator()?.vibrate_vibration_effect(android.os.VibrationEffect.create_one_shot(20, 255)?)? }
+}
+
+/// Android gives silence to services it does not want to record; our input method may.
+fn Brain.check(mut b: Brain, press: u64) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+    let silenced = false
+    with_hub(b.hub) { h => silenced = held(h, press) && h.live_ns.load(NOW) != 0 && h.peak.load(NOW) == 0 }
+    if silenced {
+        log("the microphone gives only zeros; switching the input method")?
+        prefs(b.context())?.edit()?.put_boolean("mic_needs_ime", true)?.apply()?
+        b.switch_ime()?
+    }
+}
+
+// ---- words
+
+fn Brain.said(mut b: Brain) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+    let all = Vec.new<Said>()
+    let live: u64 = 0
+    let wait: u64 = 0
+    let now = std.perf.now_ns()
+    with_hub(b.hub) { h =>
+        loop {
+            match h.said.try_recv() {
+                .Ok(s) => all.push(move s)
+                .Err(_) => break
+            }
+        }
+        if h.live_ns.load(NOW) > h.down_ns.load(NOW) { live = (h.live_ns.load(NOW) - h.down_ns.load(NOW)) / 1000000 }
+        if now > h.up_ns.load(NOW) { wait = (now - h.up_ns.load(NOW)) / 1000000 }
+    }
+    for s in all {
+        if s.press > b.answered { b.answered = s.press }
+        if s.problem.len() > 0 { try { b.alert(s.problem)? } catch { e => complain(e.format()) } }
+        if s.text.len() > 0 {
+            b.write_out("${s.text} ")?
+            let note = "mic live $live ms after press, words $wait ms after release (${s.took_ms} ms of it thinking), ${(s.secs * 10.0).to_u64() / 10} s of speech"
+            log(note)?
+            remember(b.context(), "timing", note)?
+        }
+    }
+    if b.idle() && b.pending.len() == 0 { b.restore_ime()? }
+}
+
+/// Types into the focused field, which leaves the user's own keyboard alone.
+fn Brain.write_out(mut b: Brain, text: str) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+    let direct = try {
+        let im = android.accessibilityservice.AccessibilityService.from_raw(b.service).get_input_method()?
+        if !im.is_null() && im.get_current_input_started()? {
+            let ic = im.get_current_input_connection()?
+            if ic.is_null() { false } else {
+                ic.commit_text(text, 1, android.view_.inputmethod.TextAttribute.from_raw(0))?
+                true
+            }
+        } else { false }
+    } catch { _ => false }
+    if direct { return }
+    log("no direct connection; typing through our input method")?
+    if b.pending.len() == 0 { b.since = std.perf.now_ns() }
+    b.pending.push(text)
+    try { b.switch_ime()? } catch { e => complain("cannot switch: ${e.format()}") }
+    b.type_through_ime()?
+}
+
+/// Tries every 30 ms, until our input method has a text field.
+fn Brain.type_through_ime(mut b: Brain) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+    if b.pending.len() == 0 { return }
+    let ime = our_ime()
+    if ime != 0 {
+        let x = android.inputmethodservice.InputMethodService.from_raw(ime)
+        if x.get_current_input_started()? {
+            let ic = try { x.get_current_input_connection()?.as_raw() } catch { _ => 0 }
+            if ic != 0 {
+                let _ = android.view_.inputmethod.InputConnection.from_raw(ic).commit_text(b.pending, 1)?
+                b.pending = ""
+                if b.idle() { b.restore_ime()? }
+                return
+            }
+        }
+    }
+    if (std.perf.now_ns() - b.since) / 1000000 > PATIENCE_MS {
+        let text = std.mem.take(mut b.pending)
+        b.alert("no text field for: $text")?
+        if b.idle() { b.restore_ime()? }
+        return
+    }
+    b.later(TYPE_AGAIN, 30)?
+}
+
+// ---- our input method, only for apps and moments where typing directly does not work
+
+fn Brain.current_ime(b: Brain) -> str needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+    android.provider.Settings_Secure.get_string(b.context().get_content_resolver()?, "default_input_method")?
+}
+
+fn Brain.set_ime(b: Brain, id: str) -> bool needs { ns.android.runtime.Jni } {
+    try { android.provider.Settings_Secure.put_string_content_resolver_string_string(b.context().get_content_resolver()?, "default_input_method", id)? } catch { _ => false }
+}
+
+fn Brain.switch_ime(mut b: Brain) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+    if b.switched { return }
+    let now = b.current_ime()?
+    if now != OUR_IME { remember(b.context(), "previous_ime", now)? }
+    b.switched = b.set_ime(OUR_IME)
+    if b.switched { b.hide_keyboard()? } else { b.alert("keyboard switching is not permitted; run the setup script")? }
+}
+
+pub fn Brain.restore_ime(mut b: Brain) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+    if !b.switched { return }
+    b.switched = false
+    let saved = prefs(b.context())?.get_string("previous_ime", "")?
+    let other = ""
+    let found = false
+    let im = android.view_.inputmethod.InputMethodManager.from_raw(b.context().get_system_service_string("input_method")?.as_raw())
+    let all = im.get_enabled_input_method_list()?
+    for i in 0..all.size()? {
+        let id = android.view_.inputmethod.InputMethodInfo.from_raw(all.get(i)?.as_raw()).get_id()?
+        if id == saved { found = true }
+        if other.len() == 0 && !id.starts_with("me.vinspee.redbutton/") { other = id }
+    }
+    let back = if found { saved } else { other }
+    if back.len() > 0 && b.current_ime()? == OUR_IME { let _ = b.set_ime(back) }
+    b.later(SHOW_KEYBOARD, 2000)?
+}
+
+fn Brain.show_mode(b: Brain, mode: i32) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+    let _ = android.accessibilityservice.AccessibilityService.from_raw(b.service).get_soft_keyboard_controller()?.set_show_mode(mode)?
+}
+
+fn Brain.hide_keyboard(b: Brain) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+    b.handler().remove_messages(SHOW_KEYBOARD)?
+    let all = android.accessibilityservice.AccessibilityService.from_raw(b.service).get_windows()?
+    for i in 0..all.size()? {
+        let w = android.view_.accessibility.AccessibilityWindowInfo.from_raw(all.get(i)?.as_raw())
+        let r = android.graphics.Rect.new()?
+        w.get_bounds_in_screen(r)?
+        // opened on purpose: left alone
+        if w.get_type()? == 2 && r.height()? > KEYBOARD_PX { return }
+    }
+    b.show_mode(1)?
+}
+
+// ---- signs
+
+fn Brain.vibrator(b: Brain) -> android.os.Vibrator needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+    android.os.Vibrator.from_raw(b.context().get_system_service_string("vibrator")?.as_raw())
+}
+
+/// A toast, and a strong then a weak buzz, later so that the key's own is over.
+fn Brain.alert(b: Brain, text: str) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+    log("alert: $text")?
+    android.widget.Toast.make_text(b.context(), "Dictation: $text", 1)?.show()?
+    b.later(BUZZ_TWICE, 500)?
+}
+
+fn Brain.buzz_twice(b: Brain) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+    let v = b.vibrator()?
+    v.vibrate_vibration_effect(android.os.VibrationEffect.create_one_shot(250, 255)?)?
+}

@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="service_description">Watches the red side button. Hold it in a text field to dictate; press it anywhere else for your assistant. Speech is recognized on this phone. No other key is used, and what is on your screen is not read or stored.</string>
+</resources>

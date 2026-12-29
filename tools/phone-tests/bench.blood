@@ -1,0 +1,120 @@
+//! The recognizer thread as the app runs it, fed with recorded sound at the speed of speech.
+//! Only in test builds.
+namespace ptt
+
+@java.extend("java.lang.Runnable")
+@java.override(run)
+pub struct Bench { pub apk: str, pub files: str, pub runs: i32 }
+
+pub fn Bench.default() -> Bench {
+    Bench { apk: "", files: "", runs: 0 }
+}
+
+fn out(s: str) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+    let o = java.io.PrintStream.from_raw(java.lang.System.out()?.as_raw())
+    o.println_string(s)?
+}
+
+fn sleep_until(t: u64) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+    let now = std.perf.now_ns()
+    if t > now { java.lang.Thread.sleep(((t - now) / 1000000).to_i64())? }
+}
+
+/// Plays the microphone for the service test: a file, for as long as the press lasts.
+@java.extend("java.lang.Runnable")
+@java.override(run)
+pub struct Feeder {}
+
+pub fn Feeder.default() -> Feeder { Feeder {} }
+
+pub fn Feeder.run(mut b: Feeder, this: java.lang.Runnable) needs { ns.android.runtime.Jni, std.sys.Fs } fails { ns.android.runtime.JavaError } {
+    let _ = this
+    let hub = std.num.parse_i64(java.lang.System.get_property("redbutton.hub")?) catch { _ => 0 }
+    let x = ears.voice.sound(java.lang.System.get_property("bench.files")?) catch { _ => Vec.new<f32>() }
+    let seen: u64 = 0
+    let start: u64 = 0
+    let i: u64 = 0
+    while true {
+        let wait: u64 = 0
+        with_hub(hub) { h =>
+            let id = h.target.load(NOW)
+            if id != 0 && id != seen {
+                seen = id
+                start = std.perf.now_ns()
+                i = 0
+                h.live_ns.store(start, NOW)
+                h.peak.store(1000, NOW)
+            }
+            if start != 0 {
+                let part = Vec.with_capacity<f32>(160)
+                for k in i * 160..(i + 1) * 160 { part.push(if k < x.len() { x[k] } else { 0.0 }) }
+                let over = h.target.load(NOW) != seen
+                let _ = h.chunks.send(Chunk { press: seen, sound: move part, last: over, broken: false })
+                i += 1
+                wait = start + i * 10000000
+                if over { start = 0 }
+            }
+        }
+        if wait == 0 { java.lang.Thread.sleep(1)? } else { sleep_until(wait)? }
+    }
+}
+
+pub fn Bench.run(mut b: Bench, this: java.lang.Runnable) needs { ns.android.runtime.Jni, std.sys.Fs } fails { ns.android.runtime.JavaError } {
+    let _ = this
+    b.apk = java.lang.System.get_property("bench.apk")?
+    let files = java.lang.System.get_property("bench.files")?.split(",")
+    let runs = std.num.parse_u64(java.lang.System.get_property("bench.runs")?) catch { _ => 1 }
+    let hub = make_hub()
+    let t0 = std.perf.now_ns()
+    java.lang.Thread.new_runnable_string(Ears { hub, apk: b.apk.clone() }.into_java()?, "ears")?.start()?
+    let ready = false
+    while !ready {
+        java.lang.Thread.sleep(5)?
+        with_hub(hub) { h => ready = h.ready.load(NOW) }
+        if std.perf.now_ns() - t0 > 20000000000 { break }
+    }
+    if files[0] == "service" {
+        set_property("redbutton.hub", "$hub")?
+        return
+    }
+    out("ready $ready in ${(std.perf.now_ns() - t0) / 1000000} ms")?
+    let id: u64 = 0
+    for f in files {
+        let x = ears.voice.sound(f) catch { _ => Vec.new<f32>() }
+        // `runs` releases, each a little earlier, as nobody lets go at the end of the file
+        for r in 0..runs {
+            id += 1
+            let n = (x.len() - x.len() * r / (runs * 4)) / 160
+            with_hub(hub) { h => h.press.store(id, NOW) }
+            let start = std.perf.now_ns()
+            for i in 0..n + 12 {
+                sleep_until(start + i * 10000000)?
+                let up = i == n
+                with_hub(hub) { h =>
+                    if up {
+                        h.released.store(id, NOW)
+                        h.up_ns.store(std.perf.now_ns(), NOW)
+                    }
+                    let part = Vec.with_capacity<f32>(160)
+                    for k in i * 160..(i + 1) * 160 { part.push(if k < x.len() { x[k] } else { 0.0 }) }
+                    let _ = h.chunks.send(Chunk { press: id, sound: move part, last: i + 1 == n + 12, broken: false })
+                }
+            }
+            let got = false
+            let line = ""
+            while !got {
+                with_hub(hub) { h =>
+                    match h.said.try_recv() {
+                        .Ok(s) => {
+                            got = true
+                            line = "wait ${(s.at_ns - h.up_ns.load(NOW)) / 1000000} ms, thinking ${s.took_ms}, sound ${(s.secs * 10.0).to_u64()} ds | ${s.text} ${s.problem}"
+                        }
+                        .Err(_) => ()
+                    }
+                }
+                java.lang.Thread.sleep(1)?
+            }
+            out(line)?
+        }
+    }
+}

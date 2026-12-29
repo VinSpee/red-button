@@ -1,0 +1,11 @@
+Package {
+    name: "redbutton"
+    src: "src"
+    deps: [
+        Dep { name: "ns_android_runtime", caps: [], allow_ffi: true },
+        Dep { name: "blood-stt", allow_ffi: true },
+    ]
+    ffi: Ffi {
+        symbols: ["JNI_OnLoad", "Java_com_tns_*", "sched_setaffinity", "mallopt"]
+    }
+}

@@ -1,0 +1,120 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Red Button: hold it, say it, let go</title>
+  <meta name="description" content="Turns the red key on a Unihertz Titan 2 into a talk button. Speech is recognized on the phone and typed where you are.">
+  <meta name="theme-color" content="#d8d6d0">
+  <meta property="og:title" content="Red Button: hold it, say it, let go">
+  <meta property="og:description" content="A talk button for the Unihertz Titan 2. Your voice stays on the phone.">
+  <link rel="canonical" href="https://red-button.vinspee.me/">
+  <link rel="icon" type="image/svg+xml" href="favicon.svg">
+  <link rel="preload" href="fonts/spline-sans-mono-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+  <header>
+    <span class="name">Red Button</span>
+    <nav aria-label="Page">
+      <a href="#install">Install</a>
+      <a href="https://github.com/VinSpee/red-button">Source</a>
+    </nav>
+  </header>
+
+  <main id="main">
+    <section class="hero" aria-labelledby="h">
+      <div class="words">
+        <h1 id="h">Hold it.<br>Say it.<br>Let go.</h1>
+        <p class="lead">Red Button turns the red key on a Unihertz Titan 2 into a talk button. Your words are typed right where you are, and your keyboard stays as it is.</p>
+        <p class="go"><a class="solid" href="#install">Install it</a> <span>Free, open source, Android 13 or later</span></p>
+      </div>
+
+      <div class="try" id="try">
+        <div class="field">
+          <p class="to">To: Sam</p>
+          <p class="typed" aria-live="polite"><span id="typed">Running ten minutes late, save me a seat.</span><i aria-hidden="true"></i></p>
+        </div>
+        <button type="button" id="key" class="key" aria-describedby="hint"><span class="hid">Hold to talk</span></button>
+        <p class="hint" id="hint">Hold the red key. It is only a drawing: this page does not listen.</p>
+      </div>
+    </section>
+
+    <section aria-labelledby="two">
+      <h2 id="two">One key, two jobs</h2>
+      <div class="jobs">
+        <div>
+          <h3>In a text field</h3>
+          <p>Hold it to dictate. Let go and the words are there, with capitals and full stops.</p>
+        </div>
+        <div>
+          <h3>Anywhere else</h3>
+          <p>Press it and your assistant opens over the screen. Press again and it closes. It uses the one you chose as default, and has been tried with Gemini.</p>
+        </div>
+      </div>
+    </section>
+
+    <section aria-labelledby="fast">
+      <h2 id="fast">Quick enough to forget about</h2>
+      <div class="ruler" role="img" aria-label="Drawn to scale on one second. The microphone hears after 125 to 160 milliseconds. For a short sentence, the words are ready 150 to 230 milliseconds after letting go.">
+        <div class="row"><span>Press, until the microphone hears</span><b class="mic">125 to 160 ms</b></div>
+        <div class="row"><span>Let go, until the words are ready</span><b class="txt">150 to 230 ms</b></div>
+        <div class="ticks" aria-hidden="true"><span>0</span><span>0.5</span><span>1 second</span></div>
+      </div>
+      <p>Measured on one Titan 2, for two seconds of speech. Longer talk takes up to 400 ms. Of the wait after you let go, 120 ms is on purpose, so that your last word is not cut off.</p>
+    </section>
+
+    <section class="dark" aria-labelledby="stays">
+      <h2 id="stays">Your voice stays on the phone</h2>
+      <p>The speech model is inside the app, 36 MB in all. The app does not have Android’s internet permission, so it has no way to send your voice anywhere.</p>
+      <p>It works through an accessibility service, and Android will warn you that such a service can see the screen and the keys. This one listens for the red key, and looks at which app is in front and which kinds of windows are open. It does not read what is in them. <a href="https://github.com/VinSpee/red-button#what-the-accessibility-service-can-see">The details, and the code</a>.</p>
+      <p>Your assistant is another matter: what you say to it goes wherever it always goes.</p>
+    </section>
+
+    <section id="install" aria-labelledby="inst">
+      <h2 id="inst">Install</h2>
+      <p>You need a Unihertz Titan 2 and, once, a computer with <a href="https://developer.android.com/tools/releases/platform-tools">adb</a>.</p>
+      <ol>
+        <li>
+          <h3>Connect the phone</h3>
+          <p>Turn on Developer options and USB debugging, and plug it into the computer.</p>
+        </li>
+        <li>
+          <h3>Download two files</h3>
+          <p><a class="solid" href="https://github.com/VinSpee/red-button/releases/latest/download/red-button.apk">red-button.apk</a> <a class="line" href="https://github.com/VinSpee/red-button/releases/latest/download/setup.sh">setup.sh</a></p>
+          <p>The script allows the microphone, turns on the service and sets the red key to go straight to the app. It is short. Read it first.</p>
+        </li>
+        <li>
+          <h3>Run two lines in their folder</h3>
+          <div class="code"><pre><code id="lines">adb install red-button.apk
+adb shell &lt; setup.sh</code></pre><button type="button" id="copy" hidden>Copy</button></div>
+          <p>On Windows, use Command Prompt. PowerShell has no <code>&lt;</code>.</p>
+        </li>
+        <li>
+          <h3>Hold the red button and talk</h3>
+          <p>If nothing happens, check that Red Button is on under Settings, Accessibility.</p>
+        </li>
+      </ol>
+      <p>To undo it all, run <code>adb shell &lt; remove.sh</code> with <a href="https://github.com/VinSpee/red-button/blob/main/remove.sh">remove.sh</a>.</p>
+    </section>
+
+    <section aria-labelledby="lim">
+      <h2 id="lim">Before you try it</h2>
+      <ul>
+        <li>It has been tried on one phone, a Titan 2. Another phone whose key sends code 401 may work.</li>
+        <li>It types English.</li>
+        <li>In a test with 90 recorded sentences, most of them with noise, it got about 1 word in 26 wrong. The voices were synthetic, so yours will differ.</li>
+        <li>An app that hides its text fields from accessibility services gets the assistant instead of dictation.</li>
+        <li>It is not on Google Play.</li>
+      </ul>
+    </section>
+  </main>
+
+  <footer>
+    <p>By <a href="https://vinspee.me">Vince</a>. Take it, change it, pass it on: the code is on <a href="https://github.com/VinSpee/red-button">GitHub</a> under the GPL, version 3 or later.</p>
+    <p>Written in <a href="https://github.com/anomalyco/blood">Blood</a>, on the shoulders of <a href="https://github.com/bones7456/titan2e">titan2e</a>, <a href="https://github.com/forktheseguys/blood-stt">blood-stt</a>, <a href="https://github.com/dkaraush/tinyasr">TinyASR</a> and <a href="https://github.com/herefishyfish/nativescript-android-blood">Blood for Android</a>. Not made by Unihertz.</p>
+  </footer>
+  <script src="key.js" defer></script>
+</body>
+</html>

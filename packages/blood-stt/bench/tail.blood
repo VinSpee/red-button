@@ -1,0 +1,51 @@
+//! `tail <recognizer> <voice detector> <beam> <samples,...> <wav>...`: words of a held voice, let go
+//! 120 ms after its last loud sample, with so much silence added.
+namespace bench.tail
+pub fn main() needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock } fails { std.sys.IoError, ears.tensors.Wrong } {
+    let a = std.os.args()
+    provide { std.tasks.PoolTasks, ears.par.Few(4) } {
+        let m = ears.voice.models(a[0], ears.voice.read(a[1])?)?
+        let .Some(l) = ears.voice.language_of(m, "en") else { return }
+        let beam = std.num.parse_u64(a[2]) catch { _ => 4 }
+        for ts in a[3].split(",") {
+            // "e" first: starts when the key comes up
+            let early = ts.starts_with("e")
+            let t = std.num.parse_u64(if early { ts[1..].clone() } else { ts.clone() }) catch { _ => 12800 }
+            let sum: u64 = 0
+            let again: u64 = 0
+            for f in a[4..] {
+                let x = ears.voice.sound(f)?
+                // speech is what is louder than a fifth of the loudest 20 ms
+                let most: f32 = 0.0
+                let levels = Vec.new<f32>()
+                for i in 0..x.len() / 320 {
+                    let e: f32 = 0.0
+                    for k in i * 320..(i + 1) * 320 { e += x[k] * x[k] }
+                    levels.push(e)
+                    if e > most { most = e }
+                }
+                let last: u64 = 0
+                for i in 0..levels.len() { if levels[i] > most / 100.0 { last = i } }
+                let n = std.num.min((last + 1) * 320 + 1920, x.len())
+                let v = ears.voice.Voice.held(m, l)
+                v.beam(beam)
+                v.tail(t)
+                let at = 0u64
+                while at < n {
+                    let end = std.num.min(at + 160, n)
+                    if early && at + 1920 >= n { v.guess(m) }
+                    v.hurry(at + 1920 >= n)
+                    let _ = v.hear(m, x[at..end])
+                    at = end
+                }
+                let t0 = std.perf.now_ns()
+                let _ = v.end(m)
+                let took = std.perf.now_ns() - t0
+                sum += took
+                if took > 20000000 { again += 1 }
+                std.sys.Stdio.write_out("T$ts $f med | x | ${v.words()}\n")?
+            }
+            std.sys.Stdio.write_out("# T$ts again $again mean end ${sum / 1000 / (a.len() - 4)} us\n")?
+        }
+    }
+}
