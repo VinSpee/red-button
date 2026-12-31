@@ -26,7 +26,7 @@ public class Patch { static final int V=8;
   n(d,"android/speech/RecognitionSupport",17,v->{});
   n(d,"android/speech/RecognitionSupportCallback",1537,v->{m(v,1025,"onSupportResult","(Landroid/speech/RecognitionSupport;)V");m(v,1025,"onError","(I)V");});
   n(d,"android/view/inputmethod/TextAttribute",17,v->{});
-  n(d,IM,1,v->{v.visitInnerClass(AC,IM,"AccessibilityInputConnection",17);m(v,17,"getCurrentInputStarted","()Z");m(v,17,"getCurrentInputConnection","()L"+AC+";");});
+  n(d,IM,1,v->{v.visitInnerClass(AC,IM,"AccessibilityInputConnection",17);m(v,17,"getCurrentInputStarted","()Z");m(v,17,"getCurrentInputEditorInfo","()Landroid/view/inputmethod/EditorInfo;");m(v,17,"getCurrentInputConnection","()L"+AC+";");});
   n(d,AC,17,v->{v.visitInnerClass(AC,IM,"AccessibilityInputConnection",17);m(v,17,"commitText","(Ljava/lang/CharSequence;ILandroid/view/inputmethod/TextAttribute;)V");});
  }
  static void re(ZipFile z,String d,String n,A a)throws Exception{ClassWriter w=new ClassWriter(0);new ClassReader(new FileInputStream(new File(d,n+".class"))).accept(new ClassVisitor(Opcodes.ASM9,w){public void visitEnd(){a.add(cv);super.visitEnd();}},0);out(d,n,w.toByteArray());}

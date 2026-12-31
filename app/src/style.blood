@@ -1,0 +1,165 @@
+//! How the words are written: with every mark in professional apps, with fewer in casual ones.
+namespace ptt.style
+
+@derive(Copy, Eq, Show)
+pub enum Style { Professional, Casual }
+
+pub fn Style.name(s: Style) -> str { if s is .Casual { "casual" } else { "professional" } }
+
+pub fn from_name(name: str) -> Option<Style> {
+    if name == "casual" { return .Some(.Casual) }
+    if name == "professional" { return .Some(.Professional) }
+    .None
+}
+
+/// Apps for messages between people. Work chat is left out: Slack and Teams start professional.
+const MESSENGERS: [str; 12] = [
+    "com.google.android.apps.messaging", "com.whatsapp", "org.telegram.messenger", "org.telegram.messenger.web",
+    "org.thoughtcrime.securesms", "com.discord", "com.facebook.orca", "com.instagram.android",
+    "com.snapchat.android", "com.beeper.android", "com.android.mms", "com.samsung.android.messaging",
+]
+
+/// What an app gets until it is told otherwise.
+pub fn first(app: str) -> Style {
+    for m in MESSENGERS { if m == app { return .Casual } }
+    .Professional
+}
+
+/// Casual keeps every word, question and exclamation marks, and the stops between sentences. The
+/// commas after words go, and so do the last full stop and the
+/// capitals, of names too: only "I" and words all in capitals keep theirs.
+pub fn write(text: str, style: Style) -> str {
+    if style is .Professional { return text.clone() }
+    let n = text.len()
+    let out = ""
+    let from: u64 = 0
+    for i in 0..n {
+        // "1,000" keeps its comma
+        if text.byte(i) == ',' && (i + 1 == n || text.byte(i + 1) == ' ') {
+            out.push(text[from..i])
+            from = i + 1
+        }
+    }
+    out.push(text[from..n])
+    out = small(out)
+    let m = out.len()
+    if m < 2 || out.byte(m - 1) != '.' { return out }
+    // not "...", nor the end of "p.m."
+    if out.byte(m - 2) == '.' || (m > 2 && out.byte(m - 3) == '.') { return out }
+    out[..m - 1].clone()
+}
+
+fn big(c: u8) -> bool { c >= 'A' && c <= 'Z' }
+
+fn small(text: str) -> str {
+    let out = ""
+    let from: u64 = 0
+    for i in 0..text.len() + 1 {
+        if i < text.len() && text.byte(i) != ' ' && text.byte(i) != '\n' { continue }
+        let word = text[from..i]
+        if stays(word) { out.push(word) } else { out.push(std.text.lower(word)) }
+        if i < text.len() { out.push(text[i..i + 1]) }
+        from = i + 1
+    }
+    out
+}
+
+/// "I", "I'm", "NASA", "NASA's", "TVs", "U.S.", "5G" and "I-75", but not "A", "Maria" or "GitHub".
+fn stays(word: str) -> bool {
+    let bigs: u64 = 0
+    let digit = false
+    let i_alone = false
+    let last_small = false
+    for k in 0..word.len() {
+        let c = word.byte(k)
+        // what follows an apostrophe does not count: "I'm", "NASA's"
+        if (c == '\'' || c >= 128) && bigs > 0 { break }
+        if c >= '0' && c <= '9' { digit = true }
+        if c >= 'a' && c <= 'z' {
+            // one "s" may end it: "TVs"
+            if c != 's' || bigs < 2 || last_small { return false }
+            last_small = true
+        } else if big(c) {
+            if last_small { return false }
+            bigs += 1
+            i_alone = bigs == 1 && c == 'I'
+        }
+    }
+    bigs > 1 || i_alone || digit && bigs == 1
+}
+
+/// What was asked for, when the whole of what was said is an order such as "Casual mode."
+@derive(Copy, Eq, Show)
+pub struct Order { pub style: Style, pub everywhere: bool }
+
+pub fn order(text: str) -> Option<Order> {
+    let said = text.replace(".", "").replace(",", "").replace("!", "").replace("?", "")
+    let words = std.text.lower(said.trim()).split(" ")
+    // "Switch to casual mode", which often comes out as "Which to casual mode"
+    let k: u64 = if words.len() > 3 && words[1] == "to" && among(["switch", "which", "witch", "twitch", "wish"], words[0]) { 2 } else { 0 }
+    let left = words.len() - k
+    let everywhere = left == 3 && words[k + 2] == "everywhere"
+    if left != 2 && !everywhere || words[k + 1] != "mode" { return .None }
+    let what = words[k]
+    // the recognizer tends to lose the first sound of "casual"
+    if what == "friendly" || among(["casual", "azual", "asual", "hasual", "usual"], what) { return .Some(Order { style: .Casual, everywhere }) }
+    if among(["professional", "formal", "work"], what) { return .Some(Order { style: .Professional, everywhere }) }
+    .None
+}
+
+fn among(list: [str], word: str) -> bool {
+    for w in list { if w == word { return true } }
+    false
+}
+
+test "professional writes what was heard" {
+    assert write("Sounds good, see you then.", .Professional) == "Sounds good, see you then."
+}
+
+test "casual has fewer marks and the same words" {
+    assert write("Sounds good, see you then.", .Casual) == "sounds good see you then"
+    assert write("Hey, can you grab milk, eggs, and bread? Thanks.", .Casual) == "hey can you grab milk eggs and bread? thanks"
+    assert write("I'm home. Where are you?", .Casual) == "I'm home. where are you?"
+    assert write("It was 1,000 dollars, or 3.5 each.", .Casual) == "it was 1,000 dollars or 3.5 each"
+    assert write("See you at 5 p.m.", .Casual) == "see you at 5 p.m."
+    assert write("Well...", .Casual) == "well..."
+    assert write("Café, naïve.", .Casual) == "café naïve"
+    assert write("", .Casual) == ""
+    assert write(".", .Casual) == "."
+}
+
+test "casual has no capitals but for I and words all in capitals" {
+    assert write("Sounds good. See you then! Are you coming? Yes.", .Casual) == "sounds good. see you then! are you coming? yes"
+    assert write("I think so. I'll ask Maria on Thursday. A dog barked.", .Casual) == "I think so. I'll ask maria on thursday. a dog barked"
+    assert write("NASA called. McDonald's and GitHub are open in Detroit.", .Casual) == "NASA called. mcdonald's and github are open in detroit"
+    assert write("Ask Dr. Smith. The U.S. Senate met at 5 p.m. We left.", .Casual) == "ask dr. smith. the U.S. senate met at 5 p.m. we left"
+    assert write("NASA's TVs have 5G. Take I-75. OK, I'm in.", .Casual) == "NASA's TVs have 5G. take I-75. OK I'm in"
+    assert write("In Iowa, It is Plan B.", .Casual) == "in iowa it is plan b"
+    assert write("“Sounds good,” she’d say. I’m Naïve. 😀 Yes – Très bien.", .Casual) == "“sounds good,” she’d say. I’m naïve. 😀 yes – très bien"
+    assert write("Oh.  Two spaces. ", .Casual) == "oh.  two spaces. "
+}
+
+test "an order is the whole of what was said" {
+    assert order("Casual mode.") is .Some
+    assert order("Professional mode") is .Some
+    assert order("Is it in casual mode?") is .None
+    assert order("Casual mode is nice.") is .None
+    assert order("Casual.") is .None
+    assert order("Azual mode.") is .Some
+    assert order("Which to casual mode?") is .Some
+    assert order("Which mode?") is .None
+    assert order("I switched to casual mode.") is .None
+    assert order("Dark mode.") is .None
+    assert order("Café mode, naïve “quotes” – and 😀.") is .None
+    assert order("") is .None
+    assert order("Formal mode, everywhere.") == .Some(Order { style: .Professional, everywhere: true })
+    assert order("casual mode") == .Some(Order { style: .Casual, everywhere: false })
+}
+
+test "messengers start casual, the rest professional" {
+    assert first("com.whatsapp") is .Casual
+    assert first("com.Slack") is .Professional
+    assert first("") is .Professional
+    assert from_name(Style.name(.Casual)) == .Some(.Casual)
+    assert from_name("") is .None
+}

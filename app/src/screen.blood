@@ -83,6 +83,20 @@ fn allowed(c: android.content.Context, what: str) -> str needs { ns.android.runt
     if c.check_self_permission(what)? == 0 { "allowed" } else { "NOT allowed (run the setup script)" }
 }
 
+/// What was chosen, and how to choose.
+fn styles_text(c: android.content.Context) -> str needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+    let p = styles(c)?
+    let all = p.get_string("*", "")?
+    let out = if all.len() > 0 { "Style: $all everywhere" } else { "Style: casual in messaging apps, professional elsewhere" }
+    let keys = p.get_all()?.key_set()?.iterator()?
+    while keys.has_next()? {
+        let app = text_of(keys.next()?)?
+        if app != "*" { out.push("\n${app_name(c, app)}: ${p.get_string(app, "")?}") }
+    }
+    out.push("\nTo change it, hold the red button in an app and say \"casual mode\" or \"formal mode\". Add \"everywhere\" for all apps.")
+    out
+}
+
 pub fn Refresher.handle_message(mut r: Refresher, this: android.os.Handler_Callback, msg: android.os.Message) -> bool needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
     let _ = this
     let .Some(raw) = r.activity.upgrade()? else { return true }
@@ -98,6 +112,7 @@ pub fn Refresher.handle_message(mut r: Refresher, this: android.os.Handler_Callb
     out.push("\nKeyboard switching: ${allowed(c, "android.permission.WRITE_SECURE_SETTINGS")?}")
     if p.get_boolean("mic_needs_ime", false)? { out.push("\nThe microphone needs the keyboard switch (slower)") }
     out.push("\nLast: ${p.get_string("timing", "nothing yet")?}")
+    out.push("\n\n${styles_text(c)?}")
     android.widget.TextView.from_raw(r.status.raw).set_text(out)?
     let again = msg.get_target()?
     let _ = again.send_empty_message_delayed(REFRESH, 700)?

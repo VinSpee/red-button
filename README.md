@@ -32,6 +32,8 @@ On Windows, run the second line in Command Prompt; PowerShell has no `<`.
 
 `setup.sh` allows the microphone, turns on the app's accessibility service, and changes two of the phone's settings for the red button. It is short; read it first. Then hold the red button in a text field and talk.
 
+To update a copy that you have, download the new `red-button.apk` and run `adb install -r red-button.apk`. Your settings stay.
+
 To undo all of it, run `adb shell < remove.sh` with [remove.sh](remove.sh).
 
 ## The button
@@ -43,6 +45,12 @@ To undo all of it, run `adb shell < remove.sh` with [remove.sh](remove.sh).
 | With the screen off | nothing | nothing |
 
 The assistant is the one chosen under Default apps. It has been tried with Gemini.
+
+## Casual or professional
+
+In messaging apps such as WhatsApp, Messages, Telegram, Signal and Discord, Red Button writes casually: no commas after words, no full stop at the end, and no capital letters, not even in names. Only "I" and words all in capitals, such as NASA, keep theirs. Everywhere else it writes professionally, with all of them. Question marks, and the stops between sentences, stay in both.
+
+To change the app you are in, hold the button in one of its text fields and say **"casual mode"** or **"formal mode"**, and nothing else. A message on the screen says that it worked, and the app remembers. To change all apps at once, say "friendly mode everywhere" or "formal mode everywhere". Red Button's own screen lists what you chose.
 
 ## How fast it is
 
@@ -67,6 +75,7 @@ On 90 clips of synthetic speech, two thirds of them with noise added, it got abo
 - `app/src/mic.blood` records on a thread of its own, from the instant of the press.
 - `app/src/listen.blood` feeds the recognizer while you speak, so that little is left to do when you let go. When the key comes up in a silence, it starts on the end at once and does not wait for the 120 ms.
 - `app/src/brain.blood` decides where the words go, and what a press means.
+- `app/src/style.blood` has the rules for casual and professional writing.
 - `app/src/overlay.blood` is an activity with nothing to see. Android lets only the app in front call up the assistant's overlay, so this one is in front for half a second.
 - `packages/blood-stt` is a changed copy of [blood-stt](https://github.com/forktheseguys/blood-stt), which runs the [TinyASR](https://github.com/dkaraush/tinyasr) model. [CHANGES.md](packages/blood-stt/CHANGES.md) lists the changes.
 
@@ -74,7 +83,7 @@ On 90 clips of synthetic speech, two thirds of them with noise added, it got abo
 
 ## What the accessibility service can see
 
-Android warns that an accessibility service can read the screen and watch keys. This one asks for the red key, for the name of the app whose window comes to the front, and for the kinds of windows that are open, to know whether the assistant is on the screen and whether a keyboard is. It does not read what is in them, and keeps none of it. It does save one line about the last dictation, with how long it took and not what was said. If there is no text field to type into, the words appear in a message on the screen and in the phone's own log.
+Android warns that an accessibility service can read the screen and watch keys. This one asks for the red key, for the name of the app whose window comes to the front, and for the kinds of windows that are open, to know whether the assistant is on the screen and whether a keyboard is. When you dictate, it also asks which app the text field belongs to. It does not read what is on the screen. It keeps the names of the apps that you gave a style, and saves one line about the last dictation, with how long it took and not what was said. If there is no text field to type into, the words appear in a message on the screen and in the phone's own log.
 
 ## Limits
 

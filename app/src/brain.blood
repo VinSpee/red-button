@@ -320,13 +320,62 @@ fn Brain.said(mut b: Brain) needs { ns.android.runtime.Jni } fails { ns.android.
         if s.press > b.answered { b.answered = s.press }
         if s.problem.len() > 0 { try { b.alert(s.problem)? } catch { e => complain(e.format()) } }
         if s.text.len() > 0 {
-            b.write_out("${s.text} ")?
+            let app = b.typing_in()
+            if ptt.style.order(s.text) is .Some(o) {
+                b.set_style(app, o)?
+                continue
+            }
+            b.write_out("${ptt.style.write(s.text, style_of(b.context(), app)?)} ")?
             let note = "mic live $live ms after press, words $wait ms after release (${s.took_ms} ms of it thinking), ${(s.secs * 10.0).to_u64() / 10} s of speech"
             log(note)?
             remember(b.context(), "timing", note)?
         }
     }
     if b.idle() && b.pending.len() == 0 { b.restore_ime()? }
+}
+
+// ---- casual or professional, for each app
+
+fn styles(c: android.content.Context) -> android.content.SharedPreferences needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+    c.get_shared_preferences("styles", 0)?
+}
+
+/// The app's own style, else the one chosen for everywhere, else the one it starts with.
+fn style_of(c: android.content.Context, app: str) -> ptt.style.Style needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+    let p = styles(c)?
+    if app.len() > 0 && ptt.style.from_name(p.get_string(app, "")?) is .Some(s) { return s }
+    if ptt.style.from_name(p.get_string("*", "")?) is .Some(s) { return s }
+    ptt.style.first(app)
+}
+
+/// The package of the app whose text field the words go to; "": unknown.
+fn Brain.typing_in(b: Brain) -> str needs { ns.android.runtime.Jni } {
+    let s = android.accessibilityservice.AccessibilityService.from_raw(b.service)
+    let app = try { s.get_input_method()?.get_current_input_editor_info()?.field_packageName()? } catch { _ => "" }
+    if app.len() > 0 { return app }
+    try { text_of(s.get_root_in_active_window()?.get_package_name()?)? } catch { _ => "" }
+}
+
+/// "Casual mode": from now on in this app, or everywhere, which forgets what single apps had.
+fn Brain.set_style(b: Brain, app: str, o: ptt.style.Order) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+    let c = b.context()
+    if app.len() == 0 && !o.everywhere {
+        b.alert("cannot tell which app this is")?
+        return
+    }
+    let e = styles(c)?.edit()?
+    if o.everywhere { let _ = e.clear()? }
+    e.put_string(if o.everywhere { "*" } else { app }, o.style.name())?.apply()?
+    let place = if o.everywhere { "everywhere" } else { "in ${app_name(c, app)}" }
+    android.widget.Toast.make_text(c, "Red Button: ${o.style.name()} $place", 0)?.show()?
+}
+
+/// What people call the app, or its package if Android does not tell.
+pub fn app_name(c: android.content.Context, app: str) -> str needs { ns.android.runtime.Jni } {
+    try {
+        let pm = c.get_package_manager()?
+        text_of(pm.get_application_label(pm.get_application_info(app, 0)?)?)?
+    } catch { _ => app.clone() }
 }
 
 /// Types into the focused field, which leaves the user's own keyboard alone.

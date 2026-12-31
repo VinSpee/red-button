@@ -46,13 +46,30 @@
       <div class="jobs">
         <div>
           <h3>In a text field</h3>
-          <p>Hold it to dictate. Let go and the words are there, with capitals and full stops.</p>
+          <p>Hold it to dictate. Let go and the words are there, written to suit the app.</p>
         </div>
         <div>
           <h3>Anywhere else</h3>
           <p>Press it and your assistant opens over the screen. Press again and it closes. It uses the one you chose as default, and has been tried with Gemini.</p>
         </div>
       </div>
+    </section>
+
+    <section aria-labelledby="cas">
+      <h2 id="cas">Casual with friends, proper at work</h2>
+      <div class="jobs">
+        <div>
+          <h3>Casual</h3>
+          <p class="said">I’ll ask maria on thursday. are you coming?</p>
+          <p>Small letters, even for names. No commas, no full stop at the end. Messaging apps such as Messages, WhatsApp, Telegram, Signal and Discord start this way.</p>
+        </div>
+        <div>
+          <h3>Professional</h3>
+          <p class="said">I’ll ask Maria on Thursday. Are you coming?</p>
+          <p>Everything in its place. All other apps start this way.</p>
+        </div>
+      </div>
+      <p class="after">To change an app, hold the key in it and say “casual mode” or “formal mode”. It remembers. For all apps at once, say “friendly mode everywhere” or “formal mode everywhere”.</p>
     </section>
 
     <section aria-labelledby="fast">
@@ -96,6 +113,7 @@ adb shell &lt; setup.sh</code></pre><button type="button" id="copy" hidden>Copy<
           <p>If nothing happens, check that Red Button is on under Settings, Accessibility.</p>
         </li>
       </ol>
+      <p>To update a copy that you have, download the new red-button.apk and run <code>adb install -r red-button.apk</code>. Your settings stay.</p>
       <p>To undo it all, run <code>adb shell &lt; remove.sh</code> with <a href="https://github.com/VinSpee/red-button/blob/main/remove.sh">remove.sh</a>.</p>
     </section>
 

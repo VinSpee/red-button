@@ -51,6 +51,8 @@ main>section{padding:0 var(--pad);margin-top:var(--gap)}
 @keyframes talk{to{height:100%}}
 
 .jobs{display:grid;grid-template-columns:1fr 1fr;gap:clamp(24px,5vw,80px)}
+.said{background:var(--panel);border-radius:10px;padding:14px 18px;margin:.5em 0 1em;font-size:1.06em;max-width:none}
+.after{margin-top:2em}
 .ruler{margin-bottom:1.8em}
 .row{padding:14px 0 12px}
 .row span{display:block;margin-bottom:8px}
