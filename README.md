@@ -60,7 +60,7 @@ Words appear once two hearings agree on them, and some are still corrected until
 
 It only ever takes back words of the same press. If you move the cursor, type or select something while you hold the button, the words that are there stay as they are, and the rest go in at the cursor when you let go.
 
-Some fields get their words when you let go, as without streaming: terminals, passwords, fields that do not say where the cursor is, and any field in which text is selected when you press the button.
+Some fields get their words when you let go, as without streaming: terminals, passwords, fields that do not say where the cursor is, and any field in which text is selected when you press the button. All fields do so when Red Button's screen says that the microphone needs the keyboard switch.
 
 ## How fast it is
 

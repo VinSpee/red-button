@@ -82,7 +82,8 @@ pub fn MainActivity.on_create(mut a: MainActivity, this: android.app.Activity, s
     streaming.set_text("Streaming: type while I talk")?
     streaming.set_checked(streams_everywhere(c)?)?
     streaming.set_on_checked_change_listener(Streaming {}.into_java()?)?
-    streaming.set_padding(0, pad, 0, 0)?
+    // with less room below, the switch's round handle is cut off
+    streaming.set_padding(0, pad, 0, pad / 4)?
     root.add_view(streaming.as_view())?
     let apart = android.widget.TextView.new(c)?
     apart.set_padding(0, 0, 0, pad)?
@@ -154,7 +155,9 @@ pub fn Refresher.handle_message(mut r: Refresher, this: android.os.Handler_Callb
     out.push("\nSpeech model: ${if ready { "ready, offline (TinyASR)" } else if running { "loading..." } else { "not loaded" }}")
     out.push("\nMicrophone: ${allowed(c, "android.permission.RECORD_AUDIO")?}")
     out.push("\nKeyboard switching: ${allowed(c, "android.permission.WRITE_SECURE_SETTINGS")?}")
-    if p.get_boolean("mic_needs_ime", false)? { out.push("\nThe microphone needs the keyboard switch (slower)") }
+    if p.get_boolean("mic_needs_ime", false)? {
+        out.push("\nThe microphone needs the keyboard switch (slower${if streams_everywhere(c)? { ", and streaming waits for the release" } else { "" }})")
+    }
     out.push("\nLast: ${p.get_string("timing", "nothing yet")?}")
     out.push("\n\n${styles_text(c)?}")
     android.widget.TextView.from_raw(r.status.raw).set_text(out)?
