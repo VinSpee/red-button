@@ -126,9 +126,15 @@ pub fn PttService.on_interrupt(mut s: PttService, this: android.accessibilityser
 /// Takes the cursor's place from what Android reports about the field, and asks for nothing else.
 @java.extend("android.accessibilityservice.InputMethod")
 @java.override(on_start_input, on_finish_input, on_update_selection)
-pub struct Field { pub hub: i64 }
+pub struct Field {
+    pub hub: i64
+    started: bool
+    /// The cursor reported before the first field started: the app in front reports it itself, and can
+    /// be faster than Android, which says that the field started.
+    early: Option<(i32, i32)>
+}
 
-pub fn Field.default() -> Field { Field { hub: 0 } }
+pub fn Field.default() -> Field { Field { hub: 0, started: false, early: .None } }
 
 /// Android asks for this before it connects the service, so before there is a hub.
 pub fn PttService.on_create_input_method(mut s: PttService, this: android.accessibilityservice.AccessibilityService) -> android.accessibilityservice.InputMethod needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
@@ -150,7 +156,9 @@ fn Field.tell(mut f: Field, what: i32, start: i32, end: i32) needs { ns.android.
 pub fn Field.on_start_input(mut f: Field, this: android.accessibilityservice.InputMethod, info: Option<android.view_.inputmethod.EditorInfo>, restarting: bool) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
     let _ = this
     let .Some(i) = info else { return }
+    f.started = true
     f.tell(if restarting { AGAIN } else { FIELD }, i.field_initialSelStart()?, i.field_initialSelEnd()?)?
+    if std.mem.take(mut f.early) is .Some((start, end)) { f.tell(CURSOR, start, end)? }
 }
 
 pub fn Field.on_finish_input(mut f: Field, this: android.accessibilityservice.InputMethod) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
@@ -160,7 +168,7 @@ pub fn Field.on_finish_input(mut f: Field, this: android.accessibilityservice.In
 
 pub fn Field.on_update_selection(mut f: Field, this: android.accessibilityservice.InputMethod, old_start: i32, old_end: i32, start: i32, end: i32, from: i32, to: i32) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
     let _ = this
-    f.tell(CURSOR, start, end)?
+    if f.started { f.tell(CURSOR, start, end)? } else { f.early = .Some((start, end)) }
 }
 
 /// Has the main thread's messages handled at once, from that thread: in a queue the words for one field
