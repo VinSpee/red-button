@@ -355,6 +355,13 @@ test "nothing is typed early where the cursor is unknown or text is selected" {
     assert !s.begun()
 }
 
+test "terminals and passwords of every kind wait for the release" {
+    // TYPE_NULL; text, number and web passwords, and a password that is shown; the last with suggestions off
+    for kind in [0i32, 0x81, 0x12, 0xe1, 0x91, 0x80091] { assert !suits(kind) }
+    // plain text, several lines of it, a short message, a web editor, a number, a phone number
+    for kind in [0x1i32, 0x20001, 0x40041, 0xa1, 0x2, 0x3] { assert suits(kind) }
+}
+
 test "the mark at the end waits for the next word" {
     assert unfinished("I want to go.") == "I want to go"
     assert unfinished("Really?") == "Really"
