@@ -117,28 +117,29 @@ fn allowed(c: android.content.Context, what: str) -> str needs { ns.android.runt
     if c.check_self_permission(what)? == 0 { "allowed" } else { "NOT allowed (run the setup script)" }
 }
 
-/// A line for each app with a choice of its own, other than `usual`.
-fn single_apps(c: android.content.Context, what: str, usual: str) -> str needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+/// A line for each app with a choice of its own, other than `usual`, as `say` puts the app and the choice.
+fn single_apps(c: android.content.Context, what: str, usual: str, say: (str, str) -> str) -> str needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
     let p = choices(c, what)?
     let out = ""
     let keys = p.get_all()?.key_set()?.iterator()?
     while keys.has_next()? {
         let app = text_of(keys.next()?)?
         let choice = p.get_string(app, "")?
-        if app != "*" && choice != usual { out.push("${app_name(c, app)}: $choice\n") }
+        if app != "*" && choice != usual { out.push("${say(app_name(c, app), choice)}\n") }
     }
     out
 }
 
 fn streaming_text(c: android.content.Context) -> str needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
-    "${single_apps(c, "streaming", if streams_everywhere(c)? { "on" } else { "off" })?}To change one app, hold the red button in it and say \"streaming mode\" or \"streaming mode off\"."
+    let apart = single_apps(c, "streaming", if streams_everywhere(c)? { "on" } else { "off" }, { app, choice => "Streaming $choice in $app" })?
+    "${apart}To change one app, hold the red button in it and say \"streaming mode\" or \"streaming mode off\"."
 }
 
 /// What was chosen, and how to choose.
 fn styles_text(c: android.content.Context) -> str needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
     let all = chosen(c, "styles", "")?
     let out = if all.len() > 0 { "Style: $all everywhere\n" } else { "Style: casual in messaging apps, professional elsewhere\n" }
-    out.push(single_apps(c, "styles", "")?)
+    out.push(single_apps(c, "styles", "", { app, choice => "$app: $choice" })?)
     out.push("To change it, hold the red button in an app and say \"casual mode\" or \"formal mode\". Add \"everywhere\" for all apps.")
     out
 }
