@@ -58,7 +58,7 @@ Red Button can type while you talk, instead of when you let go. This is off at f
 
 Words appear once two hearings agree on them, and some are still corrected until you let go. The mark at the end of a sentence comes with the next word, or when you let go.
 
-It only ever takes back words of the same press. If you move the cursor, type or select something while you hold the button, the words that are there stay as they are, and the rest go in at the cursor when you let go.
+It only ever takes back words of the same press, unless you select or delete text at the very instant at which it corrects or types a word: then a little of your own text can go too, as Android cannot select and remove in one step. If you move the cursor, type or select something while you hold the button, the words that are there stay as they are, and the rest go in at the cursor when you let go.
 
 Some fields get their words when you let go, as without streaming: terminals, passwords, fields that do not say where the cursor is, and any field in which text is selected when you press the button. All fields do so when Red Button's screen says that the microphone needs the keyboard switch.
 
@@ -115,7 +115,7 @@ tools/build.sh
 
 It writes `out/red-button-unsigned.apk`. Sign it with a key of your own. Android will not install it over a copy signed with another key.
 
-`tools/build.sh --check` runs the tests that need no phone. Among them, [tools/rules](tools/rules/field_tests.blood) puts streaming's typing through every order of a few drafts, key presses and cursor moves, to check that it never removes a character that it did not type.
+`tools/build.sh --check` runs the tests that need no phone. Among them, [tools/rules](tools/rules/field_tests.blood) puts streaming's typing through every order of a few drafts, key presses and cursor moves, to check that it never removes a character that it did not type, apart from the instants listed at the top of that file.
 
 `tools/build.sh --tests` makes a build that runs the recognizer and the service on a phone without installing anything; [tools/phone-tests](tools/phone-tests/README.md) says how.
 
