@@ -10,6 +10,6 @@ adb shell "$R com.tns.BenchService $P/models.apk $P/speech.wav"; adb logcat -d -
 adb shell rm -r $P
 ```
 
-- **BenchMain** plays each file to the recognizer thread at the speed of speech, lets go at four places, and prints how long the words took.
+- **BenchMain** plays each file to the recognizer thread at the speed of speech, lets go at four places, and prints how long the words took. With `--stream` before the other words it streams, and also prints when each draft came.
 - **BenchService** starts the real accessibility service with stand-ins for the settings, the microphone and the text field, so it changes nothing on the phone. It presses the button several times, once too short and twice in quick succession, and restarts the service in between. "No settings in a test" in the log is expected.
 - **BenchCheck** reads lines of `M|F`, class, name and signature, and says which of those methods and fields the phone does not have.

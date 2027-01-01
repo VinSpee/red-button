@@ -154,6 +154,13 @@ pub fn Session.held(m: Models, langs: [u64]) -> Session {
     s
 }
 
+/// `held`, with words on the way: both passes, as in `new`.
+pub fn Session.streaming(m: Models, langs: [u64]) -> Session {
+    let s = Session.new(m, langs)
+    s.held = true
+    s
+}
+
 /// The key came up: hears everything now, while the last bit of sound is still coming. If that holds
 /// no more speech, the words are ready.
 pub fn Session.guess(mut s: Session, m: Models) needs { std.tasks.Tasks, std.sys.Clock } {
@@ -189,7 +196,7 @@ pub fn Session.finish(mut s: Session, m: Models) -> Vec<Event> needs { std.tasks
     }
     s.over = true
     // nothing but quiet since the last hearing: its words are the last ones
-    if !(s.silent && !s.fresh && s.open.len() > 0) { s.hear_again(m) }
+    if !((s.silent || s.held) && !s.fresh && s.open.len() > 0) { s.hear_again(m) }
     s.close_last(m)
     let n = s.open.len()
     let pos = s.pos
@@ -491,7 +498,8 @@ fn Session.frame(mut s: Session, m: Models, x: [f32]) needs { std.tasks.Tasks, s
     while f.len() < FR.to_u64() { f.push(0.0) }
     ears.num.append(mut s.sound, f)
     s.pos += FR
-    if !s.one_pass {
+    // the key is up: nobody reads the live words any more
+    if !s.one_pass && !(s.held && s.hurry) {
         let t0 = now()
         s.tokens.append_copy(s.live.accept(m.asr, x))
         s.live_secs += now() - t0
@@ -519,8 +527,9 @@ fn Session.frame(mut s: Session, m: Models, x: [f32]) needs { std.tasks.Tasks, s
     }
     s.speech.push(voiced)
     if voiced { s.more += 1 }
-    // a single frame after a guess is the end of the last word
-    if (voiced && (!s.guessed || s.more > 1)) || s.tokens.len() > s.known { s.fresh = true }
+    // a single frame after a guess is the end of the last word, and what the first pass writes after it
+    // was said before it
+    if (voiced && (!s.guessed || s.more > 1)) || (!s.guessed && s.tokens.len() > s.known) { s.fresh = true }
     let since = s.pos - s.heard
     let (pause, refresh) = if s.silent { (PAUSE_SILENT, if s.held { REFRESH_HELD } else { REFRESH_SILENT }) } else { (PAUSE, REFRESH) }
     if !s.hurry && s.fresh && since.to_f64() >= s.gap && (s.quiet >= pause || since >= refresh) { s.hear_again(m) }

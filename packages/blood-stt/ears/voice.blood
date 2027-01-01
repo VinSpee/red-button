@@ -57,6 +57,11 @@ pub fn Voice.held(m: ears.session.Models, language: u64) -> Voice {
     Voice { session: ears.session.Session.held(m, [language]), sure: Vec.new(), last: Vec.new(), shown: Vec.new() }
 }
 
+/// `held`, with the words shown on the way.
+pub fn Voice.streaming(m: ears.session.Models, language: u64) -> Voice {
+    Voice { session: ears.session.Session.streaming(m, [language]), sure: Vec.new(), last: Vec.new(), shown: Vec.new() }
+}
+
 /// Keeps `n` readings at a time instead of 4.
 pub fn Voice.beam(mut v: Voice, n: u64) { v.session.beam = n }
 

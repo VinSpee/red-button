@@ -20,6 +20,27 @@ fn sleep_until(t: u64) needs { ns.android.runtime.Jni } fails { ns.android.runti
     if t > now { java.lang.Thread.sleep(((t - now) / 1000000).to_i64())? }
 }
 
+/// Prints what came since the last time; true: the press has its final words.
+fn told(hub: i64, start: u64) -> bool needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+    let lines = Vec.new<str>()
+    let over = false
+    with_hub(hub) { h =>
+        loop {
+            match h.said.try_recv() {
+                .Ok(s) => {
+                    if s.draft { lines.push("draft ${(s.at_ns - start) / 1000000} ms after the sound began | ${s.text}") } else {
+                        over = true
+                        lines.push("wait ${(s.at_ns - h.up_ns.load(NOW)) / 1000000} ms, thinking ${s.took_ms}, sound ${(s.secs * 10.0).to_u64()} ds | ${s.text} ${s.problem}")
+                    }
+                }
+                .Err(_) => break
+            }
+        }
+    }
+    for l in lines { out(l)? }
+    over
+}
+
 /// Plays the microphone for the service test: a file, for as long as the press lasts.
 @java.extend("java.lang.Runnable")
 @java.override(run)
@@ -63,6 +84,7 @@ pub fn Bench.run(mut b: Bench, this: java.lang.Runnable) needs { ns.android.runt
     let _ = this
     b.apk = java.lang.System.get_property("bench.apk")?
     let files = java.lang.System.get_property("bench.files")?.split(",")
+    let stream = java.lang.System.get_property_string_string("bench.stream", "0")? == "1"
     let runs = std.num.parse_u64(java.lang.System.get_property("bench.runs")?) catch { _ => 1 }
     let hub = make_hub()
     let t0 = std.perf.now_ns()
@@ -85,10 +107,15 @@ pub fn Bench.run(mut b: Bench, this: java.lang.Runnable) needs { ns.android.runt
         for r in 0..runs {
             id += 1
             let n = (x.len() - x.len() * r / (runs * 4)) / 160
-            with_hub(hub) { h => h.press.store(id, NOW) }
+            with_hub(hub) { h =>
+                if stream { h.streams.store(id, NOW) }
+                h.press.store(id, NOW)
+            }
             let start = std.perf.now_ns()
+            let got = false
             for i in 0..n + 12 {
                 sleep_until(start + i * 10000000)?
+                if told(hub, start)? { got = true }
                 let up = i == n
                 with_hub(hub) { h =>
                     if up {
@@ -100,21 +127,10 @@ pub fn Bench.run(mut b: Bench, this: java.lang.Runnable) needs { ns.android.runt
                     let _ = h.chunks.send(Chunk { press: id, sound: move part, last: i + 1 == n + 12, broken: false })
                 }
             }
-            let got = false
-            let line = ""
             while !got {
-                with_hub(hub) { h =>
-                    match h.said.try_recv() {
-                        .Ok(s) => {
-                            got = true
-                            line = "wait ${(s.at_ns - h.up_ns.load(NOW)) / 1000000} ms, thinking ${s.took_ms}, sound ${(s.secs * 10.0).to_u64()} ds | ${s.text} ${s.problem}"
-                        }
-                        .Err(_) => ()
-                    }
-                }
                 java.lang.Thread.sleep(1)?
+                got = told(hub, start)?
             }
-            out(line)?
         }
     }
 }

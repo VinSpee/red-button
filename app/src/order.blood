@@ -1,0 +1,106 @@
+//! Orders: what can be said to Red Button itself, when it is all that is said in a press.
+namespace ptt.order
+
+@derive(Copy, Eq, Show)
+pub enum What {
+    Style(ptt.style.Style)
+    Streaming(bool)
+}
+
+/// "Casual mode", "Streaming mode off everywhere.": for the app in front, or for all.
+@derive(Copy, Eq, Show)
+pub struct Order { pub what: What, pub everywhere: bool }
+
+/// "Switch to casual mode", which often comes out as "Which to casual mode".
+const LEADS: [str; 6] = ["", "switch to ", "which to ", "witch to ", "twitch to ", "wish to "]
+/// The recognizer tends to lose the first sound of "casual".
+const CASUAL: [str; 6] = ["casual", "friendly", "azual", "asual", "hasual", "usual"]
+const PROFESSIONAL: [str; 3] = ["professional", "formal", "work"]
+/// "Mode" comes out as "more" now and then, and "off" mostly as "of" when nothing follows it.
+const MODES: [str; 2] = ["mode", "more"]
+const STREAMING: [(str, bool); 4] = [("", true), (" on", true), (" off", false), (" of", false)]
+
+/// Goes through everything that is an order, until `found` says so.
+fn any(found: (str, What) -> bool) -> bool {
+    for lead in LEADS {
+        for w in CASUAL { if found("$lead$w mode", .Style(.Casual)) { return true } }
+        for w in PROFESSIONAL { if found("$lead$w mode", .Style(.Professional)) { return true } }
+        for m in MODES {
+            for (end, on) in STREAMING { if found("${lead}streaming $m$end", .Streaming(on)) { return true } }
+        }
+    }
+    false
+}
+
+/// "Everywhere" comes out as "everyone" now and then. Only streaming takes that as the order: in a style's it stays text.
+fn for_all(what: What, fits: (str) -> bool) -> bool { fits("everywhere") || (what is .Streaming(_) && fits("everyone")) }
+
+/// Without marks and capitals.
+fn plain(text: str) -> str {
+    let said = text.replace(".", "").replace(",", "").replace("!", "").replace("?", "")
+    std.text.lower(said.trim())
+}
+
+/// What was asked for, when the whole of what was said is an order.
+pub fn order(text: str) -> Option<Order> {
+    let said = plain(text)
+    let out: Option<Order> = .None
+    let _ = any({ phrase, what =>
+        if said == phrase { out = .Some(Order { what, everywhere: false }) }
+        if for_all(what, { all => said == "$phrase $all" }) { out = .Some(Order { what, everywhere: true }) }
+        out is .Some(_)
+    })
+    out
+}
+
+/// More words, or the rest of the last one, can still make this an order: it is not typed yet. Nor is a
+/// lone word that only begins like one, as "Streaming" is often heard as "Street" at first.
+pub fn may_become_order(text: str) -> bool {
+    let said = plain(text)
+    let start = if said.contains(" ") { said.clone() } else { said[..said.floor_char_boundary(3)].clone() }
+    any({ phrase, what => for_all(what, { all => "$phrase $all".starts_with(start) }) })
+}
+
+test "an order is the whole of what was said" {
+    assert order("Casual mode.") is .Some
+    assert order("Professional mode") is .Some
+    assert order("Is it in casual mode?") is .None
+    assert order("Casual mode is nice.") is .None
+    assert order("Casual.") is .None
+    assert order("Azual mode.") is .Some
+    assert order("Which to casual mode?") is .Some
+    assert order("Which mode?") is .None
+    assert order("I switched to casual mode.") is .None
+    assert order("Dark mode.") is .None
+    assert order("Café mode, naïve “quotes” – and 😀.") is .None
+    assert order("") is .None
+    assert order("Formal mode, everywhere.") == .Some(Order { what: .Style(.Professional), everywhere: true })
+    assert order("casual mode") == .Some(Order { what: .Style(.Casual), everywhere: false })
+}
+
+test "streaming has orders of its own" {
+    assert order("Streaming mode.") == .Some(Order { what: .Streaming(true), everywhere: false })
+    assert order("Streaming mode off.") == .Some(Order { what: .Streaming(false), everywhere: false })
+    assert order("Streaming mode, everywhere.") == .Some(Order { what: .Streaming(true), everywhere: true })
+    assert order("Streaming mode off everywhere.") == .Some(Order { what: .Streaming(false), everywhere: true })
+    assert order("Streaming mode of.") == .Some(Order { what: .Streaming(false), everywhere: false })
+    assert order("Streaming mode of everywhere.") == .Some(Order { what: .Streaming(false), everywhere: true })
+    assert order("Streaming mode of everyone.") == .Some(Order { what: .Streaming(false), everywhere: true })
+    assert order("Streaming mode of everyone here.") is .None
+    assert order("Casual mode everyone.") is .None
+    assert order("Streaming mode of operation.") is .None
+    assert order("Streaming more.") == .Some(Order { what: .Streaming(true), everywhere: false })
+    assert order("Streaming more off everywhere.") == .Some(Order { what: .Streaming(false), everywhere: true })
+    assert order("Streaming more videos.") is .None
+    assert order("Streaming is off.") is .None
+    assert order("Streaming mode is nice.") is .None
+}
+
+test "what may still become an order waits for the next word" {
+    for said in ["S", "Str", "Streaming", "Streaming mode", "Streaming mode, every", "Streaming mode of everyone", "Street.", "Casual.", "Which", "Switch to for", ""] {
+        assert may_become_order(said)
+    }
+    for said in ["So", "Streaming is", "Streaming mode is", "Streaming more videos", "Streaming mode of everyone is", "Casual mode everyo", "Street food", "Casually I", "Maybe", "Été", "Which one", "Casual mode everywhere else"] {
+        assert !may_become_order(said)
+    }
+}

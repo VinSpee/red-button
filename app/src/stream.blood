@@ -1,0 +1,516 @@
+//! Streaming mode's typing: which edits turn the words in the field into the newest ones, and when to
+//! leave the field alone. Android is left out, so that the rules can be checked on any computer.
+namespace ptt.stream
+
+/// The cursor, or both ends of a selection, counted in UTF-16 units as Android does. `a` is never
+/// behind `b`.
+@derive(Copy, Eq, Hash, Show)
+pub struct Cursor { pub a: i64, pub b: i64 }
+
+pub fn cursor(a: i64, b: i64) -> Cursor { if a < b { Cursor { a, b } } else { Cursor { a: b, b: a } } }
+
+fn point(at: i64) -> Cursor { Cursor { a: at, b: at } }
+
+@derive(Eq, Hash, Show)
+pub enum Edit {
+    /// Puts the cursor at a place, if one is known, and types. With the cursor put first, text that
+    /// somebody selected a moment ago is not typed over.
+    Insert { at: Option<i64>, text: str }
+    Select { range: Cursor }
+    /// Removes what is selected: only sent once the field reports that our own words are.
+    Remove
+}
+
+/// Does the field report its cursor since it took the text? Before the first report the cursor is only
+/// known as it was when the field started, which may be long ago, and Android may not pass the reports on.
+@derive(Copy, Eq, Hash, Show)
+pub enum Reports {
+    Missing
+    /// Android was asked to start anew with the field, and says so before it reports where the cursor is.
+    /// What comes before that is old.
+    Asked
+    Coming
+}
+
+@derive(Eq, Hash, Show)
+enum Step {
+    Idle
+    /// Nothing is typed until the field that Android was asked for reports its cursor.
+    Asking
+    /// Our words that are to go are being selected; the words that the field is to hold then.
+    Selecting { words: str }
+    /// The selected words are being removed, at this place, before the typing.
+    Removing { at: i64 }
+    /// Typed, but the cursor has not moved there yet.
+    Typing
+}
+
+/// The typing of one press. A correction selects the wrong end of our own words, waits until the field
+/// reports exactly that selection, removes it and types. Android's own way to delete text before the
+/// cursor is no help: it passes over what the keyboard is composing and takes the text before that.
+/// Typing over the selection in one go is none either: a key pressed at that moment can leave the
+/// cursor just where the new words would, and would be taken for them.
+@derive(Eq, Hash, Show)
+pub struct Stream {
+    /// Where the cursor is; none: the field does not say.
+    pub at: Option<Cursor>
+    pub reports: Reports
+    /// The press whose words are being typed; what it has typed so far, and where that begins.
+    press: u64
+    typed: str
+    from: i64
+    step: Step
+    /// What was selected last to be removed: our own words.
+    marked: Option<Cursor>
+    /// The field started anew before it reported that selection.
+    loose: bool
+    /// Counts the edits, so that a late timer is told from a timely one.
+    pub edit: u64
+    /// Somebody else changed the field: what is typed stays as it is.
+    stopped: bool
+    /// The field is no longer the one that holds the typed words.
+    away: bool
+    /// The final words, until the field holds them.
+    last: Option<str>
+}
+
+pub fn Stream.new() -> Stream {
+    Stream { at: .None, reports: .Missing, press: 0, typed: "", from: 0, step: .Idle, marked: .None, loose: false, edit: 0, stopped: false, away: false, last: .None }
+}
+
+/// Words of `press` are the next in line, and behind them some of press `then`. False: those replace
+/// them, so they are not typed. Not while busy.
+pub fn Stream.takes(mut s: Stream, press: u64, draft: bool, then: Option<u64>) -> bool {
+    if draft && then == .Some(press) { return false }
+    if press != s.press {
+        // what is in the field now is not ours any more
+        s.press = press
+        s.typed = ""
+        s.stopped = false
+        s.away = false
+        s.loose = false
+    }
+    true
+}
+
+/// An edit is under way, or the final words are not all in yet.
+pub fn Stream.busy(s: Stream) -> bool { !(s.step is .Idle) || s.last is .Some(_) }
+
+/// This press has typed something.
+pub fn Stream.begun(s: Stream) -> bool { s.typed.len() > 0 }
+
+/// Nothing is selected where the cursor is, or that is not known yet but may be before the first words.
+pub fn Stream.can_begin(s: Stream) -> bool {
+    if !(s.step is .Idle) || !(s.reports is .Coming) { return true }
+    if s.at is .Some(c) { c.a == c.b } else { false }
+}
+
+/// These words were typed where the cursor was, over what was selected: a press of which nothing was
+/// typed before it ended. The next press waits for their report.
+pub fn Stream.wrote(mut s: Stream, words: str) {
+    let .Some(c) = s.at else { return }
+    s.from = c.a
+    s.typed = words.clone()
+    s.step = .Typing
+    s.edit += 1
+}
+
+/// Android is asked to start anew with the field, as that reports nothing. Not while busy.
+pub fn Stream.ask(mut s: Stream) {
+    s.reports = .Asked
+    s.step = .Asking
+    s.edit += 1
+}
+
+/// Something was typed past us: the cursor is unknown until the field reports it.
+pub fn Stream.lost(mut s: Stream) {
+    s.at = .None
+    if s.reports is .Coming { s.reports = .Missing }
+}
+
+fn Stream.end(s: Stream) -> i64 { s.from + units(s.typed) }
+
+/// The end of our words that differs from `words`.
+fn Stream.wrong(s: Stream, words: str) -> Cursor { Cursor { a: s.from + units(s.typed[..shared(s.typed, words)]), b: s.end() } }
+
+/// The words heard so far. Not while busy.
+pub fn Stream.draft(mut s: Stream, words: str) -> Vec<Edit> {
+    if s.busy() || s.stopped { return [] }
+    if s.typed.len() == 0 {
+        if !(s.reports is .Coming) { return [] }
+        let .Some(c) = s.at else { return [] }
+        if c.a != c.b { return [] }
+        s.from = c.a
+    }
+    s.turn_into(words)
+}
+
+/// The words of a press that has begun, as they are to stay. Not while busy.
+pub fn Stream.finish(mut s: Stream, words: str) -> Vec<Edit> {
+    s.last = .Some(words.clone())
+    s.go_on()
+}
+
+fn Stream.go_on(mut s: Stream) -> Vec<Edit> {
+    if !(s.step is .Idle) { return [] }
+    let .Some(words) = std.mem.take(mut s.last) else { return [] }
+    if s.stopped { return s.add_rest(words) }
+    let out = s.turn_into(words)
+    if s.step is .Selecting { .. } { s.last = .Some(words) }
+    out
+}
+
+fn Stream.turn_into(mut s: Stream, words: str) -> Vec<Edit> {
+    if words == s.typed { return [] }
+    s.edit += 1
+    let wrong = s.wrong(words)
+    if wrong.a < wrong.b {
+        s.step = .Selecting { words: words.clone() }
+        s.marked = .Some(wrong)
+        return [.Select { range: wrong }]
+    }
+    let more = words[s.typed.len()..].clone()
+    s.typed = words.clone()
+    s.step = .Typing
+    [.Insert { at: .Some(wrong.b), text: more }]
+}
+
+/// The words that are still missing, where the cursor is now.
+fn Stream.add_rest(mut s: Stream, words: str) -> Vec<Edit> {
+    let rest = remaining(s.typed, words)
+    if rest.len() == 0 { return [] }
+    let at: Option<i64> = .None
+    if s.at is .Some(c) { at = .Some(c.b) }
+    // a field that reports nothing most likely has it where our words end
+    else if !s.away { at = .Some(s.end()) }
+    if at is .Some(x) {
+        // right after our words or what was typed behind them
+        if !s.away && x >= s.end() { rest = " $rest" }
+        s.from = x
+        s.typed = rest.clone()
+        s.step = .Typing
+        s.edit += 1
+    }
+    [.Insert { at, text: rest }]
+}
+
+/// The field reports its cursor.
+pub fn Stream.seen(mut s: Stream, c: Cursor) -> Vec<Edit> {
+    if s.reports is .Asked { return [] }
+    s.reports = .Coming
+    if s.step is .Asking { s.step = .Idle }
+    // Android also reports when only the keyboard's underline changed
+    if s.at == .Some(c) { return [] }
+    s.at = .Some(c)
+    let out = Vec.new<Edit>()
+    match std.mem.replace(mut s.step, .Idle) {
+        .Idle | .Asking => {
+            if s.typed.len() > 0 { s.stopped = true }
+            if s.loose && s.marked == s.at {
+                s.loose = false
+                out.push(.Select { range: point(c.b) })
+            }
+        }
+        .Typing => if c != point(s.end()) { s.stopped = true }
+        // a field that reports once per drawn frame tells only where both edits end
+        .Removing { at } => if c == point(s.end()) {} else if c == point(at) { s.step = .Typing } else { s.stopped = true }
+        .Selecting { words } => {
+            let wrong = s.wrong(words)
+            if c == wrong {
+                let more = words[shared(s.typed, words)..].clone()
+                out.push(.Remove)
+                if more.len() > 0 { out.push(.Insert { at: .Some(wrong.a), text: more }) }
+                s.typed = words
+                s.step = .Removing { at: wrong.a }
+                s.edit += 1
+            } else {
+                s.stopped = true
+                // our selection is still on its way there, and the next key would type over it
+                out.push(.Select { range: c })
+            }
+        }
+    }
+    out.append_move(s.go_on())
+    out
+}
+
+/// The field did not report in time what edit `n` did.
+pub fn Stream.late(mut s: Stream, n: u64) -> Vec<Edit> {
+    if n != s.edit || !s.busy() { return [] }
+    let out = Vec.new<Edit>()
+    if s.step is .Selecting { .. } { out.push(.Select { range: point(s.end()) }) }
+    s.step = .Idle
+    s.stopped = true
+    s.lost()
+    out.append_move(s.go_on())
+    out
+}
+
+/// A field takes the text now: another one, or the same one started again; none: its cursor is unknown.
+pub fn Stream.opened(mut s: Stream, at: Option<Cursor>, again: bool) -> Vec<Edit> {
+    let out = Vec.new<Edit>()
+    let coming = s.reports is .Coming
+    s.left()
+    s.reports = if again && coming { .Coming } else { .Missing }
+    if again {
+        s.step = .Idle
+        s.away = false
+        // edits on their way to a field that starts again are dropped: our words would stay selected,
+        // and the next key would type over them
+        if at is .Some(c) && s.marked == at { out.push(.Select { range: point(c.b) }) }
+    }
+    s.at = at
+    out.append_move(s.go_on())
+    out
+}
+
+/// No field takes the text now. It gives no edits, as Android still offers the old connection while it
+/// says so, and drops what is typed there: words that wait go into the next field, or are `late`.
+pub fn Stream.left(mut s: Stream) {
+    if s.typed.len() > 0 {
+        s.stopped = true
+        s.away = true
+    }
+    if s.step is .Selecting { .. } { s.loose = true }
+    // asked to start anew, Android may say so first
+    if !(s.step is .Asking) { s.step = .Idle }
+    s.lost()
+}
+
+/// Can a field of this kind, an android.text.InputType, take words while they are spoken? Not a terminal,
+/// which sends keys on at once and cannot take them back, and no password.
+pub fn suits(kind: i32) -> bool {
+    let variation = kind & 0xff0
+    match kind & 0xf {
+        0 => false
+        1 => !(variation == 0x80 || variation == 0x90 || variation == 0xe0)
+        2 => variation != 0x10
+        _ => true
+    }
+}
+
+// ---- texts
+
+/// The length as Android counts it, in UTF-16 units.
+pub fn units(s: str) -> i64 {
+    let n: i64 = 0
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        // the bytes that only continue a character do not count; one of four bytes is two units
+        if c < 128 || c >= 192 { n += 1 }
+        if c >= 240 { n += 1 }
+    }
+    n
+}
+
+/// How many bytes two texts have in common at the beginning, in whole characters.
+pub fn shared(a: str, b: str) -> u64 {
+    let n = std.num.min(a.len(), b.len())
+    let i: u64 = 0
+    while i < n && a.byte(i) == b.byte(i) { i += 1 }
+    a.floor_char_boundary(i)
+}
+
+const MARKS: [str; 15] = [".", ",", "?", "!", ";", ":", "…", "-", "–", "—", "\"", "”", "’", "'", ")"]
+
+/// A text that is not over yet, without the marks at its end: the recognizer closes every hearing with
+/// one, and takes it back when more words come.
+pub fn unfinished(text: str) -> str {
+    let end = text.len()
+    let more = true
+    while more {
+        more = false
+        for m in MARKS {
+            if text[..end].ends_with(m) {
+                end -= m.len()
+                more = true
+            }
+        }
+        while end > 0 && text.byte(end - 1) == ' ' { end -= 1 }
+    }
+    text[..end].clone()
+}
+
+/// A word without its marks and capitals, to compare it by.
+fn plain(word: str) -> str {
+    let out = std.text.lower(word)
+    for m in MARKS { out = out.replace(m, "") }
+    out
+}
+
+/// What is left of `words` after those that were typed, though they may have been heard otherwise
+/// then. In doubt as many count as typed as there are, so that none is lost.
+pub fn remaining(typed: str, words: str) -> str {
+    let t = typed.split(" ").filter { w => w.len() > 0 }.map { w => plain(w) }
+    let f = words.split(" ")
+    // how many words differ between all that were typed and the first j of the final ones
+    let row = Vec.new<u64>()
+    for j in 0..f.len() + 1 { row.push(j) }
+    for i in 0..t.len() {
+        let corner = row[0]
+        row[0] = i + 1
+        for j in 0..f.len() {
+            let same = plain(f[j]) == t[i]
+            let best = std.num.min(corner + (if same { 0 } else { 1 }), std.num.min(row[j], row[j + 1]) + 1)
+            corner = row[j + 1]
+            row[j + 1] = best
+        }
+    }
+    let at: u64 = 0
+    for j in 1..f.len() + 1 {
+        let ends_alike = t.len() > 0 && plain(f[j - 1]) == t[t.len() - 1]
+        if row[j] < row[at] || row[j] == row[at] && (j <= t.len() || ends_alike) { at = j }
+    }
+    let out = ""
+    for j in at..f.len() { out.push("${f[j]}${if j + 1 < f.len() { " " } else { "" }}") }
+    if out.trim().len() > 0 { out } else { "" }
+}
+
+test "words are typed as they come, and corrected from where they differ" {
+    let s = Stream.new()
+    let _ = s.seen(point(4))
+    assert s.draft("I want") == [.Insert { at: .Some(4), text: "I want" }]
+    assert s.seen(point(10)).len() == 0
+    assert s.draft("I want to") == [.Insert { at: .Some(10), text: " to" }]
+    assert s.seen(point(13)).len() == 0
+    assert s.draft("I wanted two") == [.Select { range: Cursor { a: 10, b: 13 } }]
+    assert s.seen(Cursor { a: 10, b: 13 }) == [.Remove, .Insert { at: .Some(10), text: "ed two" }]
+}
+
+test "once the cursor is elsewhere, nothing is corrected, and the rest goes in there at the end" {
+    for elsewhere in [point(0), point(12), Cursor { a: 1, b: 3 }] {
+        for typing in [false, true] {
+            let s = Stream.new()
+            let _ = s.seen(point(4))
+            let _ = s.draft("I want")
+            if !typing { let _ = s.seen(point(10)) }
+            assert s.seen(elsewhere).len() == 0
+            assert s.draft("I won't").len() == 0
+            let rest = if elsewhere.a >= 10 { " to go " } else { "to go " }
+            assert s.finish("I won to go ") == [.Insert { at: .Some(elsewhere.b), text: rest }]
+        }
+    }
+}
+
+test "a field that does not answer in time is left alone" {
+    let s = Stream.new()
+    let _ = s.seen(point(4))
+    let _ = s.draft("I want")
+    let n = s.edit
+    assert s.late(n).len() == 0
+    assert !s.busy()
+    assert s.draft("I want to").len() == 0
+    assert s.finish("I want to ") == [.Insert { at: .Some(10), text: " to " }]
+    let _ = s.late(s.edit)
+    assert s.takes(2, true, .None)
+    assert s.draft("And").len() == 0
+    let _ = s.seen(point(7))
+    assert s.draft("And") == [.Insert { at: .Some(7), text: "And" }]
+}
+
+test "until a field reports its cursor, nothing is typed early" {
+    for (again, early) in [(false, false), (true, true)] {
+        let s = Stream.new()
+        let _ = s.seen(point(4))
+        let _ = s.opened(.Some(point(4)), again)
+        assert s.can_begin()
+        assert (s.draft("I want").len() > 0) == early
+        if early { continue }
+        let _ = s.seen(point(6))
+        assert s.draft("I want") == [.Insert { at: .Some(6), text: "I want" }]
+    }
+}
+
+test "a cursor reported before Android was asked for it is not used" {
+    let s = Stream.new()
+    s.ask()
+    let _ = s.seen(point(3))
+    assert s.busy()
+    let _ = s.opened(.Some(point(3)), false)
+    assert s.busy()
+    let _ = s.seen(point(3))
+    assert s.takes(1, true, .None)
+    assert s.draft("I want") == [.Insert { at: .Some(3), text: "I want" }]
+}
+
+test "our selection is taken back where a field started anew, the person's own is left" {
+    let s = Stream.new()
+    let _ = s.seen(point(0))
+    assert s.takes(1, true, .None)
+    let _ = s.draft("I want")
+    let _ = s.seen(point(6))
+    assert s.draft("I won") == [.Select { range: cursor(3, 6) }]
+    let _ = s.opened(.Some(point(0)), false)
+    assert s.seen(cursor(3, 6)) == [.Select { range: point(6) }]
+    assert s.seen(point(6)).len() == 0
+    assert s.seen(cursor(3, 6)).len() == 0
+}
+
+test "without an answer to the asking, the words wait for the release" {
+    let s = Stream.new()
+    s.ask()
+    let _ = s.opened(.Some(point(3)), false)
+    let _ = s.late(s.edit)
+    assert s.takes(1, true, .None)
+    assert !s.busy() && s.draft("I want").len() == 0 && !s.begun()
+}
+
+test "a field that starts again gets the rest behind the words that are there, another one only the rest" {
+    for (again, at, rest) in [(true, 10i64, " to go "), (true, 0, "to go "), (false, 2, "to go ")] {
+        let s = Stream.new()
+        let _ = s.seen(point(4))
+        let _ = s.draft("I want")
+        let _ = s.seen(point(10))
+        if !again { s.left() }
+        assert s.opened(.Some(point(at)), again).len() == 0
+        assert s.draft("I won't").len() == 0
+        assert s.finish("I want to go ") == [.Insert { at: .Some(at), text: rest.clone() }]
+    }
+}
+
+test "words that wait when the field closes go into the next one, or elsewhere when none opens" {
+    for opens in [true, false] {
+        let s = Stream.new()
+        let _ = s.seen(point(4))
+        let _ = s.draft("I want two")
+        let _ = s.seen(point(14))
+        assert s.finish("I want to go ") == [.Select { range: Cursor { a: 12, b: 14 } }]
+        s.left()
+        assert s.busy()
+        if opens { assert s.opened(.Some(point(0)), false) == [.Insert { at: .Some(0), text: "go " }] }
+        else { assert s.late(s.edit) == [.Insert { at: .None, text: "go " }] }
+    }
+}
+
+test "nothing is typed early where the cursor is unknown or text is selected" {
+    let s = Stream.new()
+    assert s.draft("I want").len() == 0
+    let _ = s.seen(Cursor { a: 2, b: 4 })
+    assert s.draft("I want").len() == 0
+    assert !s.begun()
+}
+
+test "terminals and passwords of every kind wait for the release" {
+    // TYPE_NULL; text, number and web passwords, and a password that is shown; the last with suggestions off
+    for kind in [0i32, 0x81, 0x12, 0xe1, 0x91, 0x80091] { assert !suits(kind) }
+    // plain text, several lines of it, a short message, a web editor, a number, a phone number
+    for kind in [0x1i32, 0x20001, 0x40041, 0xa1, 0x2, 0x3] { assert suits(kind) }
+}
+
+test "the mark at the end waits for the next word" {
+    assert unfinished("I want to go.") == "I want to go"
+    assert unfinished("Really?") == "Really"
+    assert unfinished("Well...") == "Well"
+    assert unfinished("He said “no.”") == "He said “no"
+    assert unfinished("At 5 p.m. we") == "At 5 p.m. we"
+    assert unfinished("It costs 5%") == "It costs 5%"
+    assert unfinished("...") == ""
+}
+
+test "the words still missing come after those that were typed" {
+    assert remaining("I want to", "I want to go home. ") == "go home. "
+    assert remaining("I want to go", "I want to go. ") == ""
+    assert remaining("I wanna go", "I want to go home. ") == "home. "
+    assert remaining("She sells", "He sells sea shells. ") == "sea shells. "
+    assert remaining("one two three", "") == ""
+}

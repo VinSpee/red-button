@@ -15,6 +15,19 @@ pub const START: i32 = 11
 pub const ASSIST: i32 = 12
 pub const CLOSE: i32 = 13
 pub const CLOSED: i32 = 14
+/// Another text field has the cursor: both ends of its selection; -1: unknown.
+pub const FIELD: i32 = 15
+pub const CURSOR: i32 = 16
+/// The time is up in which the field reports an edit.
+pub const LATE: i32 = 17
+/// Streaming was switched on or off.
+pub const CHOSEN: i32 = 18
+/// The service ends; another may follow in the same process.
+pub const END: i32 = 19
+/// As FIELD, for the same field, which started again.
+pub const AGAIN: i32 = 20
+/// No text field has the cursor any more.
+pub const LEFT: i32 = 21
 
 /// A press shorter than this is a tap: too short for a word.
 const TAP_MS: u64 = 300
@@ -24,6 +37,8 @@ const TAIL_MS: i64 = 120
 const CHECK_MS: i64 = 400
 /// How long to wait for the text field when typing through our own input method.
 const PATIENCE_MS: u64 = 3000
+/// How long a field may take to report an edit before it is left alone, or to start anew when asked to.
+const REPORT_MS: i64 = 300
 const OUR_IME: str = "me.vinspee.redbutton/.VoiceIME"
 const KEYBOARD_PX: i32 = 250
 
@@ -38,12 +53,32 @@ pub struct Brain {
     pub switched: bool
     pub pending: str
     pub since: u64
+    /// What was heard and is not typed yet.
+    pub heard: Vec<Said>
+    pub stream: ptt.stream.Stream
+    /// The field in front takes words while they are spoken.
+    pub streams: bool
+    /// Of the press being streamed, chosen with its first words.
+    pub style: ptt.style.Style
+}
+
+pub fn Brain.new(hub: i64, service: u64) -> Brain {
+    Brain {
+        hub, service, answered: 0, switched: false, pending: "", since: 0,
+        heard: Vec.new(), stream: ptt.stream.Stream.new(), streams: false, style: .Professional,
+    }
 }
 
 pub fn Brain.handle_message(mut b: Brain, this: android.os.Handler_Callback, msg: android.os.Message) -> bool needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
     let _ = this
     // an error here must not take the whole service down
-    try { b.handle(msg.field_what()?, msg.field_arg1()?.to_u64())? } catch { e => complain(e.format()) }
+    try {
+        let what = msg.field_what()?
+        if what == FIELD || what == AGAIN || what == CURSOR { b.cursor_at(what, msg.field_arg1()?, msg.field_arg2()?)? }
+        else { b.handle(what, msg.field_arg1()?.to_u64())? }
+    } catch { e => complain(e.format()) }
+    let may = b.streams && !b.switched && b.stream.can_begin()
+    with_hub(b.hub) { h => h.may_stream.store(may, NOW) }
     true
 }
 
@@ -65,11 +100,30 @@ fn Brain.handle(mut b: Brain, what: i32, press: u64) needs { ns.android.runtime.
     else if what == ASSIST { b.assist()? }
     else if what == CLOSE { let _ = b.close_overlay()? }
     else if what == CLOSED { if b.assistant_in_front() { b.go_back()? } }
+    else if what == LATE {
+        b.edit(b.stream.late(press))?
+        b.write()?
+    }
+    else if what == LEFT { b.stream.left() }
+    else if what == CHOSEN { b.look_at_field()? }
+    else if what == END { with_hub(b.hub) { h => let _ = h.left.send(Left { heard: std.mem.take(mut b.heard), stream: std.mem.replace(mut b.stream, ptt.stream.Stream.new()) }) } }
     else if what == START {
         // the last run ended in the middle of a switch: put the keyboard back
         b.switched = b.current_ime()? == OUR_IME
         b.restore_ime()?
         b.show_mode(0)?
+        let at = b.stream.at
+        let reports = b.stream.reports
+        with_hub(b.hub) { h =>
+            if h.left.try_recv() is .Ok(l) {
+                b.heard = l.heard
+                b.stream = l.stream
+                b.stream.reports = reports
+            }
+        }
+        b.edit(b.stream.opened(at, true))?
+        b.write()?
+        b.look_at_field()?
     }
 }
 
@@ -152,6 +206,7 @@ pub fn key_down(hub: i64) needs { ns.android.runtime.Jni } {
         h.down_ns.store(std.perf.now_ns(), NOW)
         h.peak.store(0, NOW)
         h.live_ns.store(0, NOW)
+        if h.may_stream.load(NOW) { h.streams.store(id, NOW) }
         h.press.store(id, NOW)
         h.target.store(id, NOW)
         h.wake.release(1)
@@ -171,9 +226,12 @@ pub fn key_up(hub: i64) needs { ns.android.runtime.Jni } {
     }
 }
 
-/// The key went down: dictation where text can go, the phone's assistant where it cannot.
+/// The key went down: dictation where text can go, the phone's assistant where it cannot. A field that
+/// was asked to start anew a moment ago can look as if it was not there.
 pub fn pressed(hub: i64, service: u64) needs { ns.android.runtime.Jni } {
-    if in_text_field(service) { key_down(hub) } else { with_hub(hub) { h => tell(h, ASSIST, 0) } }
+    let asked = false
+    with_hub(hub) { h => asked = (std.perf.now_ns() - h.asked_ns.load(NOW)) / 1000000 < REPORT_MS.to_u64() }
+    if asked || in_text_field(service) { key_down(hub) } else { with_hub(hub) { h => tell(h, ASSIST, 0) } }
 }
 
 /// Android gives no connection when nothing that is focused takes text. When in doubt: yes, as the
@@ -285,7 +343,22 @@ fn Brain.live(mut b: Brain, press: u64) needs { ns.android.runtime.Jni } fails {
         ms = (h.live_ns.load(NOW) - h.down_ns.load(NOW)) / 1000000
     }
     log("mic live $ms ms after press")?
-    if buzz { b.vibrator()?.vibrate_vibration_effect(android.os.VibrationEffect.create_one_shot(20, 255)?)? }
+    if !buzz { return }
+    b.vibrator()?.vibrate_vibration_effect(android.os.VibrationEffect.create_one_shot(20, 255)?)?
+    // long before the first words, and not while words of an earlier press are on their way
+    if b.streams && !b.switched && b.stream.reports is .Missing && !b.stream.busy() && b.answered + 1 >= press { b.ask_for_cursor()? }
+}
+
+/// Has Android tell where the cursor is, now and from now on. Android 13 to 16 stop telling that in an
+/// app that is left for another one which is new to the service, and do not go on when the person comes
+/// back. When the service gives up its input method and asks for it again, they start anew in every app.
+fn Brain.ask_for_cursor(mut b: Brain) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+    let s = android.accessibilityservice.AccessibilityService.from_raw(b.service)
+    with_hub(b.hub) { h => h.asked_ns.store(std.perf.now_ns(), NOW) }
+    b.stream.ask()
+    b.later_with(LATE, b.stream.edit, REPORT_MS)?
+    use_input_method(s, false)?
+    use_input_method(s, true)?
 }
 
 /// Android gives silence to services it does not want to record; our input method may.
@@ -295,6 +368,7 @@ fn Brain.check(mut b: Brain, press: u64) needs { ns.android.runtime.Jni } fails 
     if silenced {
         log("the microphone gives only zeros; switching the input method")?
         prefs(b.context())?.edit()?.put_boolean("mic_needs_ime", true)?.apply()?
+        b.look_at_field()?
         b.switch_ime()?
     }
 }
@@ -302,50 +376,137 @@ fn Brain.check(mut b: Brain, press: u64) needs { ns.android.runtime.Jni } fails 
 // ---- words
 
 fn Brain.said(mut b: Brain) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
-    let all = Vec.new<Said>()
-    let live: u64 = 0
-    let wait: u64 = 0
-    let now = std.perf.now_ns()
     with_hub(b.hub) { h =>
         loop {
             match h.said.try_recv() {
-                .Ok(s) => all.push(move s)
+                .Ok(s) => b.heard.push(move s)
                 .Err(_) => break
             }
         }
-        if h.live_ns.load(NOW) > h.down_ns.load(NOW) { live = (h.live_ns.load(NOW) - h.down_ns.load(NOW)) / 1000000 }
-        if now > h.up_ns.load(NOW) { wait = (now - h.up_ns.load(NOW)) / 1000000 }
     }
-    for s in all {
-        if s.press > b.answered { b.answered = s.press }
-        if s.problem.len() > 0 { try { b.alert(s.problem)? } catch { e => complain(e.format()) } }
-        if s.text.len() > 0 {
-            let app = b.typing_in()
-            if ptt.style.order(s.text) is .Some(o) {
-                b.set_style(app, o)?
-                continue
-            }
-            b.write_out("${ptt.style.write(s.text, style_of(b.context(), app)?)} ")?
-            let note = "mic live $live ms after press, words $wait ms after release (${s.took_ms} ms of it thinking), ${(s.secs * 10.0).to_u64() / 10} s of speech"
-            log(note)?
-            remember(b.context(), "timing", note)?
-        }
+    b.write()?
+}
+
+/// Types what was heard, for as long as no edit is under way.
+fn Brain.write(mut b: Brain) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+    if b.heard.len() == 0 { return }
+    while b.heard.len() > 0 && !b.stream.busy() {
+        let s = b.heard.remove(0) catch { _ => break }
+        if !b.stream.takes(s.press, s.draft, if b.heard.len() > 0 { .Some(b.heard[0].press) } else { .None }) { continue }
+        if s.draft { b.write_draft(s.text)? } else { b.write_last(s)? }
     }
     if b.idle() && b.pending.len() == 0 { b.restore_ime()? }
 }
 
-// ---- casual or professional, for each app
-
-fn styles(c: android.content.Context) -> android.content.SharedPreferences needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
-    c.get_shared_preferences("styles", 0)?
+fn Brain.write_draft(mut b: Brain, text: str) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+    // without a connection the words would go through our input method, which is for the end
+    if !b.streams || ptt.order.may_become_order(text) || b.connection()? is .None { return }
+    if !b.stream.begun() { b.style = style_of(b.context(), b.typing_in())? }
+    b.edit(b.stream.draft(ptt.style.write(ptt.stream.unfinished(text), b.style)))?
 }
 
-/// The app's own style, else the one chosen for everywhere, else the one it starts with.
+/// The key is up: these words stay.
+fn Brain.write_last(mut b: Brain, s: Said) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+    if s.press > b.answered { b.answered = s.press }
+    let live: u64 = 0
+    let wait: u64 = 0
+    let now = std.perf.now_ns()
+    with_hub(b.hub) { h =>
+        if h.live_ns.load(NOW) > h.down_ns.load(NOW) { live = (h.live_ns.load(NOW) - h.down_ns.load(NOW)) / 1000000 }
+        if now > h.up_ns.load(NOW) { wait = (now - h.up_ns.load(NOW)) / 1000000 }
+    }
+    if s.problem.len() > 0 { try { b.alert(s.problem)? } catch { e => complain(e.format()) } }
+    let order = ptt.order.order(s.text)
+    let nothing = s.text.len() == 0 || order is .Some(_)
+    if b.stream.begun() { b.edit(b.stream.finish(if nothing { "" } else { "${ptt.style.write(s.text, b.style)} " }))? }
+    else if !nothing {
+        let words = "${ptt.style.write(s.text, style_of(b.context(), b.typing_in())?)} "
+        if b.write_out(words)? && b.streams {
+            b.stream.wrote(words)
+            b.later_with(LATE, b.stream.edit, REPORT_MS)?
+        } else { b.stream.lost() }
+    }
+    if order is .Some(o) { b.obey(b.typing_in(), o)? }
+    if nothing { return }
+    let note = "mic live $live ms after press, words $wait ms after release (${s.took_ms} ms of it thinking), ${(s.secs * 10.0).to_u64() / 10} s of speech"
+    log(note)?
+    remember(b.context(), "timing", note)?
+}
+
+// ---- streaming mode: words typed while the key is held
+
+/// The field says where its cursor is, or that it has just become the one that takes text.
+fn Brain.cursor_at(mut b: Brain, what: i32, start: i32, end: i32) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+    if what != CURSOR { b.look_at_field()? }
+    let at: Option<ptt.stream.Cursor> = if start < 0 || end < 0 { .None } else { .Some(ptt.stream.cursor(start.to_i64(), end.to_i64())) }
+    b.edit(if what == CURSOR && at is .Some(c) { b.stream.seen(c) } else { b.stream.opened(at, what != FIELD) })?
+    // a field that reports that it has no cursor need not be asked again
+    if what == CURSOR && at is .None { b.stream.reports = .Coming }
+    b.write()?
+}
+
+/// Does this field take words while they are spoken?
+fn Brain.look_at_field(mut b: Brain) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+    let c = b.context()
+    b.streams = try {
+        let field = android.accessibilityservice.AccessibilityService.from_raw(b.service).get_input_method()?.get_current_input_editor_info()?
+        let app = try { field.field_packageName()? } catch { _ => "" }
+        ptt.stream.suits(field.field_inputType()?) && chosen(c, "streaming", app)? == "on" && !prefs(c)?.get_boolean("mic_needs_ime", false)?
+    } catch { _ => false }
+}
+
+/// The way into the field that has the cursor; none: it has to be reached through our input method.
+fn Brain.connection(b: Brain) -> Option<android.accessibilityservice.InputMethod_AccessibilityInputConnection> needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+    try {
+        let im = android.accessibilityservice.AccessibilityService.from_raw(b.service).get_input_method()?
+        if im.is_null() || !im.get_current_input_started()? { return .None }
+        let ic = im.get_current_input_connection()?
+        if ic.is_null() { .None } else { .Some(ic) }
+    } catch { _ => .None }
+}
+
+fn Brain.edit(mut b: Brain, edits: Vec<ptt.stream.Edit>) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+    if edits.len() == 0 { return }
+    // before the edits, one of which may fail: without an end to the wait nothing would be typed any more
+    b.later_with(LATE, b.stream.edit, REPORT_MS)?
+    for e in edits {
+        match e {
+            .Insert { at, text } => {
+                if at is .Some(x) { b.select(ptt.stream.cursor(x, x))? }
+                let _ = b.write_out(text)?
+            }
+            .Select { range } => b.select(range)?
+            .Remove => if b.connection()? is .Some(ic) { ic.commit_text("", 1, android.view_.inputmethod.TextAttribute.from_raw(0))? }
+        }
+    }
+}
+
+fn Brain.select(b: Brain, r: ptt.stream.Cursor) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+    if b.connection()? is .Some(ic) { ic.set_selection(r.a.to_i32(), r.b.to_i32())? }
+}
+
+// ---- what is chosen, for each app or for all: how to write, and streaming
+
+fn choices(c: android.content.Context, what: str) -> android.content.SharedPreferences needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+    c.get_shared_preferences(what, 0)?
+}
+
+/// The app's own choice, else the one for everywhere; "": none.
+fn chosen(c: android.content.Context, what: str, app: str) -> str needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+    let p = choices(c, what)?
+    let own = if app.len() > 0 { p.get_string(app, "")? } else { "" }
+    if own.len() > 0 { own } else { p.get_string("*", "")? }
+}
+
+/// From now on in this app, or with "*" everywhere, which forgets what single apps had.
+pub fn choose(c: android.content.Context, what: str, app: str, choice: str) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+    let e = choices(c, what)?.edit()?
+    if app == "*" { let _ = e.clear()? }
+    e.put_string(app, choice)?.apply()?
+}
+
 fn style_of(c: android.content.Context, app: str) -> ptt.style.Style needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
-    let p = styles(c)?
-    if app.len() > 0 && ptt.style.from_name(p.get_string(app, "")?) is .Some(s) { return s }
-    if ptt.style.from_name(p.get_string("*", "")?) is .Some(s) { return s }
-    ptt.style.first(app)
+    ptt.style.from_name(chosen(c, "styles", app)?) ?? ptt.style.first(app)
 }
 
 /// The package of the app whose text field the words go to; "": unknown.
@@ -356,18 +517,21 @@ fn Brain.typing_in(b: Brain) -> str needs { ns.android.runtime.Jni } {
     try { text_of(s.get_root_in_active_window()?.get_package_name()?)? } catch { _ => "" }
 }
 
-/// "Casual mode": from now on in this app, or everywhere, which forgets what single apps had.
-fn Brain.set_style(b: Brain, app: str, o: ptt.style.Order) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+/// "Casual mode", "Streaming mode off everywhere".
+fn Brain.obey(mut b: Brain, app: str, o: ptt.order.Order) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
     let c = b.context()
     if app.len() == 0 && !o.everywhere {
         b.alert("cannot tell which app this is")?
         return
     }
-    let e = styles(c)?.edit()?
-    if o.everywhere { let _ = e.clear()? }
-    e.put_string(if o.everywhere { "*" } else { app }, o.style.name())?.apply()?
+    let (what, choice, done) = match o.what {
+        .Style(s) => ("styles", s.name(), s.name())
+        .Streaming(on) => ("streaming", if on { "on" } else { "off" }, if on { "streaming on" } else { "streaming off" })
+    }
+    choose(c, what, if o.everywhere { "*" } else { app }, choice)?
+    b.look_at_field()?
     let place = if o.everywhere { "everywhere" } else { "in ${app_name(c, app)}" }
-    android.widget.Toast.make_text(c, "Red Button: ${o.style.name()} $place", 0)?.show()?
+    android.widget.Toast.make_text(c, "Red Button: $done $place", 0)?.show()?
 }
 
 /// What people call the app, or its package if Android does not tell.
@@ -378,24 +542,22 @@ pub fn app_name(c: android.content.Context, app: str) -> str needs { ns.android.
     } catch { _ => app.clone() }
 }
 
-/// Types into the focused field, which leaves the user's own keyboard alone.
-fn Brain.write_out(mut b: Brain, text: str) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+/// Types into the focused field, which leaves the user's own keyboard alone; false: not yet, as that
+/// takes our input method.
+fn Brain.write_out(mut b: Brain, text: str) -> bool needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
     let direct = try {
-        let im = android.accessibilityservice.AccessibilityService.from_raw(b.service).get_input_method()?
-        if !im.is_null() && im.get_current_input_started()? {
-            let ic = im.get_current_input_connection()?
-            if ic.is_null() { false } else {
-                ic.commit_text(text, 1, android.view_.inputmethod.TextAttribute.from_raw(0))?
-                true
-            }
+        if b.connection()? is .Some(ic) {
+            ic.commit_text(text, 1, android.view_.inputmethod.TextAttribute.from_raw(0))?
+            true
         } else { false }
     } catch { _ => false }
-    if direct { return }
+    if direct { return true }
     log("no direct connection; typing through our input method")?
     if b.pending.len() == 0 { b.since = std.perf.now_ns() }
     b.pending.push(text)
     try { b.switch_ime()? } catch { e => complain("cannot switch: ${e.format()}") }
     b.type_through_ime()?
+    false
 }
 
 /// Tries every 30 ms, until our input method has a text field.

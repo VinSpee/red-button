@@ -52,6 +52,16 @@ In messaging apps such as WhatsApp, Messages, Telegram, Signal and Discord, Red 
 
 To change the app you are in, hold the button in one of its text fields and say **"casual mode"** or **"formal mode"**, and nothing else. A message on the screen says that it worked, and the app remembers. To change all apps at once, say "friendly mode everywhere" or "formal mode everywhere". Red Button's own screen lists what you chose.
 
+## Streaming
+
+Red Button can type while you talk, instead of when you let go. This is off at first. Open Red Button and turn on **Streaming: type while I talk**, for all apps. To change only the app you are in, hold the button in one of its text fields and say **"streaming mode"** or **"streaming mode off"**, and nothing else. With "everywhere" after it, that changes all apps.
+
+Words appear once two hearings agree on them, and some are still corrected until you let go. The mark at the end of a sentence comes with the next word, or when you let go.
+
+It only ever takes back words of the same press, unless you select or delete text at the very instant at which it corrects or types a word: then a little of your own text can go too, as Android cannot select and remove in one step. If you move the cursor, type or select something while you hold the button, the words that are there stay as they are, and the rest go in at the cursor when you let go.
+
+Some fields get their words when you let go, as without streaming: terminals, passwords, fields that do not say where the cursor is, and any field in which text is selected when you press the button. All fields do so when Red Button's screen says that the microphone needs the keyboard switch.
+
 ## How fast it is
 
 Measured on one Titan 2 (Dimensity 7300), with recorded sentences played into the app's own recognizer at the speed of speech.
@@ -62,6 +72,8 @@ Measured on one Titan 2 (Dimensity 7300), with recorded sentences played into th
 | Let go until the words are ready, 2 s of speech | 150 to 230 ms |
 | 7 s of speech | 125 to 295 ms |
 | 23 s of speech | 115 to 400 ms |
+| Streaming: a word shows after you said it | about 0.8 s, nine in ten within 1.5 s |
+| Streaming: let go until the last words are right | up to 350 ms |
 | Loading the model, once | 0.3 s |
 | Size of the app, model included | 36 MB |
 
@@ -75,7 +87,8 @@ On 90 clips of synthetic speech, two thirds of them with noise added, it got abo
 - `app/src/mic.blood` records on a thread of its own, from the instant of the press.
 - `app/src/listen.blood` feeds the recognizer while you speak, so that little is left to do when you let go. When the key comes up in a silence, it starts on the end at once and does not wait for the 120 ms.
 - `app/src/brain.blood` decides where the words go, and what a press means.
-- `app/src/style.blood` has the rules for casual and professional writing.
+- `app/src/stream.blood` turns the words that streaming has typed into the newest ones, and knows when to leave the field alone.
+- `app/src/order.blood` has what can be said to Red Button itself, and `app/src/style.blood` the rules for casual and professional writing.
 - `app/src/overlay.blood` is an activity with nothing to see. Android lets only the app in front call up the assistant's overlay, so this one is in front for half a second.
 - `packages/blood-stt` is a changed copy of [blood-stt](https://github.com/forktheseguys/blood-stt), which runs the [TinyASR](https://github.com/dkaraush/tinyasr) model. [CHANGES.md](packages/blood-stt/CHANGES.md) lists the changes.
 
@@ -83,7 +96,7 @@ On 90 clips of synthetic speech, two thirds of them with noise added, it got abo
 
 ## What the accessibility service can see
 
-Android warns that an accessibility service can read the screen and watch keys. This one asks for the red key, for the name of the app whose window comes to the front, and for the kinds of windows that are open, to know whether the assistant is on the screen and whether a keyboard is. When you dictate, it also asks which app the text field belongs to. It does not read what is on the screen. It keeps the names of the apps that you gave a style, and saves one line about the last dictation, with how long it took and not what was said. If there is no text field to type into, the words appear in a message on the screen and in the phone's own log.
+Android warns that an accessibility service can read the screen and watch keys. This one asks for the red key, for the name of the app whose window comes to the front, and for the kinds of windows that are open, to know whether the assistant is on the screen and whether a keyboard is. In a text field, it also asks which app and what kind of field it is, and Android tells it where the cursor is, as a number; streaming needs that to leave your own text alone. It does not read what is on the screen, and not what is in the text field either. It keeps the names of the apps that you gave a style or a streaming choice, and saves one line about the last dictation, with how long it took and not what was said. If there is no text field to type into, the words appear in a message on the screen and in the phone's own log.
 
 ## Limits
 
@@ -101,6 +114,8 @@ tools/build.sh
 ```
 
 It writes `out/red-button-unsigned.apk`. Sign it with a key of your own. Android will not install it over a copy signed with another key.
+
+`tools/build.sh --check` runs the tests that need no phone. Among them, [tools/rules](tools/rules/field_tests.blood) puts streaming's typing through every order of a few drafts, key presses and cursor moves, to check that it never removes a character that it did not type, apart from the instants listed at the top of that file.
 
 `tools/build.sh --tests` makes a build that runs the recognizer and the service on a phone without installing anything; [tools/phone-tests](tools/phone-tests/README.md) says how.
 
