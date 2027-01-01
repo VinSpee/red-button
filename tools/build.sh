@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Builds Red Button from source on Linux (x86-64 or arm64) into out/red-button-unsigned.apk.
 #   tools/build.sh            the app
-#   tools/build.sh --check    only the tests that need no Android; for these a C compiler and curl are enough
+#   tools/build.sh --check    only the tests that need no Android; for these a C compiler, curl and git are enough
 #   tools/build.sh --tests    a build with tools/phone-tests inside, in out/tests, to run without installing
 #
 # On Ubuntu 24.04 it needs:
@@ -36,7 +36,7 @@ fi
 if [ "${1:-}" = --check ]; then
     rm -rf "$W"; mkdir -p "$W/src"; cp tools/rules/package.* "$W/"
     cp app/src/{order,stream,style}.blood tools/rules/*_tests.blood "$W/src/"
-    cd "$W"; exec "$BLOOD" test
+    cd "$W"; "$BLOOD" pkg fetch; exec "$BLOOD" test
 fi
 
 # Blood for Android: the JNI runtime, and the tool that writes bindings and Java shims
