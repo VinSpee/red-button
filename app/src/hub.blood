@@ -11,9 +11,11 @@ pub struct Chunk {
     pub broken: bool
 }
 
-/// What a press turned into. `secs`: of sound; `took`: from the end of the sound to the words.
+/// What a press turned into, or with `draft` what was heard of it so far. `secs`: of sound; `took`:
+/// from the end of the sound to the words.
 pub struct Said {
     pub press: u64
+    pub draft: bool
     pub text: str
     pub secs: f64
     pub took_ms: u64
@@ -21,9 +23,16 @@ pub struct Said {
     pub problem: str
 }
 
+/// The typing that a service leaves behind when it ends, for the next one.
+pub struct Left {
+    pub heard: Vec<Said>
+    pub stream: ptt.stream.Stream
+}
+
 pub struct Hub {
     pub chunks: std.sync.Channel<Chunk>
     pub said: std.sync.Channel<Said>
+    pub left: std.sync.Channel<Left>
     /// Lets the recording thread look at `target` again.
     pub wake: std.sync.Semaphore
     /// The press being recorded; 0: none.
@@ -31,6 +40,9 @@ pub struct Hub {
     /// The last press, and the last one whose key came up again.
     pub press: std.sync.Atomic<u64>
     pub released: std.sync.Atomic<u64>
+    /// A press that begins now streams; and the last one that did, set before `press`.
+    pub may_stream: std.sync.Atomic<bool>
+    pub streams: std.sync.Atomic<u64>
     pub down_ns: std.sync.Atomic<u64>
     pub up_ns: std.sync.Atomic<u64>
     pub live_ns: std.sync.Atomic<u64>
@@ -49,8 +61,9 @@ pub const NOW: std.sync.Ordering = .SeqCst
 
 pub fn Hub.new() -> Hub {
     Hub {
-        chunks: std.sync.Channel.unbounded<Chunk>(), said: std.sync.Channel.unbounded<Said>(), wake: std.sync.Semaphore.new(0),
+        chunks: std.sync.Channel.unbounded<Chunk>(), said: std.sync.Channel.unbounded<Said>(), left: std.sync.Channel.unbounded<Left>(), wake: std.sync.Semaphore.new(0),
         target: std.sync.Atomic.new(0u64), press: std.sync.Atomic.new(0u64), released: std.sync.Atomic.new(0u64),
+        may_stream: std.sync.Atomic.new(false), streams: std.sync.Atomic.new(0u64),
         down_ns: std.sync.Atomic.new(0u64), up_ns: std.sync.Atomic.new(0u64), live_ns: std.sync.Atomic.new(0u64),
         peak: std.sync.Atomic.new(0u32), handler: std.sync.Atomic.new(0u64), ready: std.sync.Atomic.new(false), overlay_ns: std.sync.Atomic.new(0u64),
     }
@@ -69,9 +82,10 @@ pub fn make_hub() -> i64 {
 
 pub fn drop_hub(move h: std.sync.Shared<Hub>) {
     std.sync.Shared.release_with<Hub>(move h) { move x =>
-        let Hub { chunks, said, .. } = move x
+        let Hub { chunks, said, left, .. } = move x
         std.sync.Channel.release(move chunks)
         std.sync.Channel.release(move said)
+        std.sync.Channel.release(move left)
     }
 }
 

@@ -21,13 +21,13 @@ public class Patch { static final int V=8;
   String RI="android/speech/RecognizerIntent",SR="android/speech/SpeechRecognizer",IM="android/accessibilityservice/InputMethod",AC=IM+"$AccessibilityInputConnection";
   re(z,d,SR,v->{m(v,9,"isOnDeviceRecognitionAvailable","(Landroid/content/Context;)Z");m(v,9,"createOnDeviceSpeechRecognizer","(Landroid/content/Context;)L"+SR+";");m(v,1,"triggerModelDownload","(Landroid/content/Intent;)V");m(v,1,"checkRecognitionSupport","(Landroid/content/Intent;Ljava/util/concurrent/Executor;Landroid/speech/RecognitionSupportCallback;)V");});
   re(z,d,RI,v->{for(String x:new String[]{"","_CHANNEL_COUNT","_ENCODING","_SAMPLING_RATE"})c(v,"EXTRA_AUDIO_SOURCE"+x,"android.speech.extra.AUDIO_SOURCE"+x);});
-  re(z,d,AS,v->m(v,17,"getInputMethod","()L"+IM+";"));
+  re(z,d,AS,v->{m(v,17,"getInputMethod","()L"+IM+";");m(v,1,"onCreateInputMethod","()L"+IM+";");});
   p(z,d,"android/system/Os",v->m(v,9,"fcntlInt","(Ljava/io/FileDescriptor;II)I"));
   n(d,"android/speech/RecognitionSupport",17,v->{});
   n(d,"android/speech/RecognitionSupportCallback",1537,v->{m(v,1025,"onSupportResult","(Landroid/speech/RecognitionSupport;)V");m(v,1025,"onError","(I)V");});
   n(d,"android/view/inputmethod/TextAttribute",17,v->{});
-  n(d,IM,1,v->{v.visitInnerClass(AC,IM,"AccessibilityInputConnection",17);m(v,17,"getCurrentInputStarted","()Z");m(v,17,"getCurrentInputEditorInfo","()Landroid/view/inputmethod/EditorInfo;");m(v,17,"getCurrentInputConnection","()L"+AC+";");});
-  n(d,AC,17,v->{v.visitInnerClass(AC,IM,"AccessibilityInputConnection",17);m(v,17,"commitText","(Ljava/lang/CharSequence;ILandroid/view/inputmethod/TextAttribute;)V");});
+  n(d,IM,1,v->{v.visitInnerClass(AC,IM,"AccessibilityInputConnection",17);m(v,1,"<init>","(L"+AS+";)V");m(v,1,"onStartInput","(Landroid/view/inputmethod/EditorInfo;Z)V");m(v,1,"onFinishInput","()V");m(v,1,"onUpdateSelection","(IIIIII)V");m(v,17,"getCurrentInputStarted","()Z");m(v,17,"getCurrentInputEditorInfo","()Landroid/view/inputmethod/EditorInfo;");m(v,17,"getCurrentInputConnection","()L"+AC+";");});
+  n(d,AC,17,v->{v.visitInnerClass(AC,IM,"AccessibilityInputConnection",17);m(v,17,"commitText","(Ljava/lang/CharSequence;ILandroid/view/inputmethod/TextAttribute;)V");m(v,17,"setSelection","(II)V");});
  }
  static void re(ZipFile z,String d,String n,A a)throws Exception{ClassWriter w=new ClassWriter(0);new ClassReader(new FileInputStream(new File(d,n+".class"))).accept(new ClassVisitor(Opcodes.ASM9,w){public void visitEnd(){a.add(cv);super.visitEnd();}},0);out(d,n,w.toByteArray());}
 }

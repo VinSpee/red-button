@@ -3,6 +3,8 @@ namespace ptt
 
 const MODEL: str = "assets/en-ru-uk.tzf.gz"
 const VAD: str = "assets/silero_vad.onnx.gz"
+/// The model needs a moment of sound to go by; less is a slip of the finger.
+const LEAST: u64 = RATE / 4
 
 @java.extend("java.lang.Runnable")
 @java.override(run)
@@ -32,13 +34,13 @@ fn ms_since(t: u64) -> u64 { (std.perf.now_ns() - t) / 1000000 }
 fn listen(h: Hub, apk: str) needs { ns.android.runtime.Jni, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } {
     let t0 = std.perf.now_ns()
     let m = load(apk) catch { e => {
-        let _ = h.said.send(Said { press: 0, text: "", secs: 0.0, took_ms: 0, at_ns: 0, problem: "speech model: ${e.why}" })
+        let _ = h.said.send(Said { press: 0, draft: false, text: "", secs: 0.0, took_ms: 0, at_ns: 0, problem: "speech model: ${e.why}" })
         tell(h, SAID, 0)
         // every press still gets its answer
         loop {
             let c = h.chunks.recv() catch { _ => return }
             if c.last {
-                let _ = h.said.send(Said { press: c.press, text: "", secs: 0.0, took_ms: 0, at_ns: 0, problem: "speech model: ${e.why}" })
+                let _ = h.said.send(Said { press: c.press, draft: false, text: "", secs: 0.0, took_ms: 0, at_ns: 0, problem: "speech model: ${e.why}" })
                 tell(h, SAID, c.press)
             }
         }
@@ -50,6 +52,9 @@ fn listen(h: Hub, apk: str) needs { ns.android.runtime.Jni, std.sys.Fs, std.sys.
     let press: u64 = 0
     let done: u64 = 0
     let samples: u64 = 0
+    let streams = false
+    // the last draft of this press
+    let told = ""
     let next: Option<Chunk> = .None
     loop {
         let c = match std.mem.take(mut next) {
@@ -65,7 +70,9 @@ fn listen(h: Hub, apk: str) needs { ns.android.runtime.Jni, std.sys.Fs, std.sys.
         if c.press != press {
             press = c.press
             samples = 0
-            voice = ears.voice.Voice.held(m, lang)
+            told = ""
+            streams = h.streams.load(NOW) == press
+            voice = if streams { ears.voice.Voice.streaming(m, lang) } else { ears.voice.Voice.held(m, lang) }
         }
         // everything that came meanwhile, so as not to fall behind
         while !c.last && next is .None {
@@ -89,15 +96,22 @@ fn listen(h: Hub, apk: str) needs { ns.android.runtime.Jni, std.sys.Fs, std.sys.
         // the key is up and so is the voice: no need to wait for the rest
         if !c.last && !(up && voice.at_rest()) {
             if up { voice.guess(m) }
+            else if streams && samples >= LEAST {
+                let text = voice.words()
+                if text != told {
+                    told = text.clone()
+                    let _ = h.said.send(Said { press, draft: true, text, secs: samples.to_f64() / RATE.to_f64(), took_ms: 0, at_ns: std.perf.now_ns(), problem: "" })
+                    tell(h, SAID, press)
+                }
+            }
             continue
         }
         let t = std.perf.now_ns()
         let _ = voice.end(m)
         done = press
-        // the model needs a moment of sound to go by; less is a slip of the finger
-        let text = if samples < RATE / 4 { "" } else { voice.words() }
+        let text = if samples < LEAST { "" } else { voice.words() }
         let problem = if c.broken && samples == 0 { "could not open the microphone" } else { "" }
-        let _ = h.said.send(Said { press, text, secs: samples.to_f64() / RATE.to_f64(), took_ms: ms_since(t), at_ns: std.perf.now_ns(), problem })
+        let _ = h.said.send(Said { press, draft: false, text, secs: samples.to_f64() / RATE.to_f64(), took_ms: ms_since(t), at_ns: std.perf.now_ns(), problem })
         tell(h, SAID, press)
     }
 }

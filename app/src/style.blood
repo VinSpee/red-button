@@ -88,30 +88,6 @@ fn stays(word: str) -> bool {
     bigs > 1 || i_alone || digit && bigs == 1
 }
 
-/// What was asked for, when the whole of what was said is an order such as "Casual mode."
-@derive(Copy, Eq, Show)
-pub struct Order { pub style: Style, pub everywhere: bool }
-
-pub fn order(text: str) -> Option<Order> {
-    let said = text.replace(".", "").replace(",", "").replace("!", "").replace("?", "")
-    let words = std.text.lower(said.trim()).split(" ")
-    // "Switch to casual mode", which often comes out as "Which to casual mode"
-    let k: u64 = if words.len() > 3 && words[1] == "to" && among(["switch", "which", "witch", "twitch", "wish"], words[0]) { 2 } else { 0 }
-    let left = words.len() - k
-    let everywhere = left == 3 && words[k + 2] == "everywhere"
-    if left != 2 && !everywhere || words[k + 1] != "mode" { return .None }
-    let what = words[k]
-    // the recognizer tends to lose the first sound of "casual"
-    if what == "friendly" || among(["casual", "azual", "asual", "hasual", "usual"], what) { return .Some(Order { style: .Casual, everywhere }) }
-    if among(["professional", "formal", "work"], what) { return .Some(Order { style: .Professional, everywhere }) }
-    .None
-}
-
-fn among(list: [str], word: str) -> bool {
-    for w in list { if w == word { return true } }
-    false
-}
-
 test "professional writes what was heard" {
     assert write("Sounds good, see you then.", .Professional) == "Sounds good, see you then."
 }
@@ -137,23 +113,6 @@ test "casual has no capitals but for I and words all in capitals" {
     assert write("In Iowa, It is Plan B.", .Casual) == "in iowa it is plan b"
     assert write("“Sounds good,” she’d say. I’m Naïve. 😀 Yes – Très bien.", .Casual) == "“sounds good,” she’d say. I’m naïve. 😀 yes – très bien"
     assert write("Oh.  Two spaces. ", .Casual) == "oh.  two spaces. "
-}
-
-test "an order is the whole of what was said" {
-    assert order("Casual mode.") is .Some
-    assert order("Professional mode") is .Some
-    assert order("Is it in casual mode?") is .None
-    assert order("Casual mode is nice.") is .None
-    assert order("Casual.") is .None
-    assert order("Azual mode.") is .Some
-    assert order("Which to casual mode?") is .Some
-    assert order("Which mode?") is .None
-    assert order("I switched to casual mode.") is .None
-    assert order("Dark mode.") is .None
-    assert order("Café mode, naïve “quotes” – and 😀.") is .None
-    assert order("") is .None
-    assert order("Formal mode, everywhere.") == .Some(Order { style: .Professional, everywhere: true })
-    assert order("casual mode") == .Some(Order { style: .Casual, everywhere: false })
 }
 
 test "messengers start casual, the rest professional" {
