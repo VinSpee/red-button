@@ -172,7 +172,8 @@ pub fn Stream.seen(mut s: Stream, c: Cursor) -> Vec<Edit> {
     match std.mem.replace(mut s.step, .Idle) {
         .Idle => if s.typed.len() > 0 { s.stopped = true }
         .Typing => if c != point(s.end()) { s.stopped = true }
-        .Removing { at } => if c != point(at) { s.stopped = true } else if at < s.end() { s.step = .Typing }
+        // a field that reports once per drawn frame tells only where both edits end
+        .Removing { at } => if c == point(s.end()) {} else if c == point(at) { s.step = .Typing } else { s.stopped = true }
         .Selecting { words } => {
             let wrong = s.wrong(words)
             if c == wrong {
