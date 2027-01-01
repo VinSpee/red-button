@@ -1,0 +1,305 @@
+//! Streaming mode's promises, checked by running its real code through every order of events up to the
+//! bounds in the tests: the field holds the newest words, those of two presses in order, only
+//! characters typed during the press are ever removed, and the app leaves none of its words selected,
+//! as the next key would type over them.
+//!
+//! The field here behaves as Android's own text field does. Calls reach it, and its reports of the
+//! cursor come back, each in order but at any time. A change of the text is reported at once; a mere
+//! move of the cursor only when the field is drawn, so that the next change can overtake it. A cursor
+//! like the one reported last is not reported again, and a place behind the end of the text is ignored.
+namespace ptt.stream.tests
+
+/// What the recognizer sends: the words of a press so far, or for good.
+@derive(Eq, Hash)
+struct Heard { press: u64, words: str, last: bool }
+
+/// "u" was in the field before the press, "x" is typed by the person during it; the rest is ours.
+@derive(Eq, Hash)
+struct World {
+    field: str
+    at: ptt.stream.Cursor
+    told: ptt.stream.Cursor
+    reports: Vec<ptt.stream.Cursor>
+    edits: Vec<ptt.stream.Edit>
+    app: ptt.stream.Stream
+    /// The words that wait until the app is not busy.
+    heard: Vec<Heard>
+    /// The press that is held or was last; all its words, and those of the press before.
+    press: u64
+    held: bool
+    words: str
+    before: str
+    drafts: u64
+    presses: u64
+    hands: u64
+    /// What the person did last is still on its way through: a hand is slower than that, so the next
+    /// act has to wait.
+    passing: bool
+    /// The app has its own words selected, and is about to remove them or to take that back.
+    correcting: bool
+    /// What the person selected last.
+    chosen: ptt.stream.Cursor
+    /// The person did something, or the field did not answer in time: what is typed then stays, and
+    /// the newest words are not promised.
+    touched: bool
+    removed: bool
+}
+
+@derive(Eq, Hash, Show)
+enum Act {
+    Press
+    Hear { words: str }
+    Release { words: str }
+    /// A call reaches the field; the field is drawn; a report reaches the app; the app waited too long.
+    Call
+    Draw
+    Report
+    Timer
+    Key
+    Delete
+    Tap { at: i64 }
+    Choose { a: i64, b: i64 }
+}
+
+/// How often each thing may happen.
+@derive(Copy)
+struct Bounds { presses: u64, drafts: u64, hands: u64 }
+
+fn first<T>(mut all: Vec<T>) -> Option<T> { try { .Some(all.remove(0)?) } catch { _ => .None } }
+
+fn cursor(a: i64, b: i64) -> ptt.stream.Cursor { ptt.stream.cursor(a, b) }
+
+fn World.put(mut w: World, text: str) {
+    w.field = "${w.field[..w.at.a.to_u64()]}$text${w.field[w.at.b.to_u64()..]}"
+    w.at = cursor(w.at.a + text.len().to_i64(), w.at.a + text.len().to_i64())
+    w.draw()
+}
+
+/// The same by the app, which may remove only its own words.
+fn World.put_by_app(mut w: World, text: str) {
+    let gone = w.field[w.at.a.to_u64()..w.at.b.to_u64()]
+    if gone.contains("u") || gone.contains("x") { w.removed = true }
+    w.put(text)
+}
+
+fn World.draw(mut w: World) {
+    if w.at == w.told { return }
+    w.told = w.at
+    w.reports.push(w.at)
+}
+
+/// The main thread's part, as Brain.write does it.
+fn World.write(mut w: World, move edits: Vec<ptt.stream.Edit>) {
+    w.edits.append_move(move edits)
+    while !w.app.busy() {
+        let .Some(h) = first(mut w.heard) else { return }
+        if !w.app.takes(h.press, !h.last, if w.heard.len() > 0 { .Some(w.heard[0].press) } else { .None }) { continue }
+        if !h.last { w.edits.append_move(w.app.draft(h.words)) }
+        else if w.app.begun() { w.edits.append_move(w.app.finish(h.words)) }
+        else if h.words.len() > 0 {
+            w.edits.push(.Insert { at: .None, text: h.words.clone() })
+            w.app.wrote(h.words)
+        }
+    }
+}
+
+fn World.hear(mut w: World, words: str, last: bool) {
+    w.words = words.clone()
+    w.heard.push(Heard { press: w.press, words: words.clone(), last })
+    w.write([])
+}
+
+fn World.hand(mut w: World) {
+    w.hands -= 1
+    w.passing = true
+    w.touched = true
+}
+
+impl verify.Model<World, Act> for Bounds {
+    fn init(m: Self, mut out: Vec<World>) {
+        let at = cursor(1, 1)
+        let app = ptt.stream.Stream.new()
+        let _ = app.seen(at)
+        out.push(World {
+            field: "uuu", at, told: at, reports: [], edits: [], app, heard: [], press: 0, held: false,
+            words: "", before: "", drafts: m.drafts, presses: m.presses, hands: m.hands, passing: false,
+            correcting: false, chosen: at, touched: false, removed: false,
+        })
+    }
+
+    fn actions(m: Self, w: World, mut out: Vec<Act>) {
+        if w.held {
+            if w.drafts > 0 { for s in ["a", "ab", "ac", "b"] { out.push(.Hear { words: s.clone() }) } }
+            for s in ["ab ", "c ", ""] { out.push(.Release { words: s.clone() }) }
+        } else if w.presses > 0 { out.push(.Press) }
+        if w.edits.len() > 0 { out.push(.Call) }
+        if w.at != w.told { out.push(.Draw) }
+        if w.reports.len() > 0 { out.push(.Report) }
+        if w.app.busy() { out.push(.Timer) }
+        if w.hands == 0 || w.passing { return }
+        out.push(.Key)
+        out.push(.Delete)
+        let n = w.field.len().to_i64()
+        for at in 0..n + 1 { out.push(.Tap { at }) }
+        // not checked: text selected by the person in the instant of a correction
+        if w.correcting { return }
+        for a in 0..n { for b in a + 1..n + 1 { out.push(.Choose { a, b }) } }
+    }
+
+    fn step(m: Self, was: World, a: Act) -> Option<World> {
+        let w = was.clone()
+        match a {
+            .Press => {
+                w.presses -= 1
+                w.press += 1
+                w.held = true
+                w.before.push(w.words)
+                w.words = ""
+            }
+            .Hear { words } => {
+                w.drafts -= 1
+                w.hear(words, false)
+            }
+            .Release { words } => {
+                w.held = false
+                w.hear(words, true)
+            }
+            .Call => {
+                let .Some(e) = first(mut w.edits) else { return .None }
+                let n = w.field.len().to_i64()
+                match move e {
+                    .Select { range } => {
+                        if range.b <= n { w.at = range }
+                        w.correcting = range.a < range.b
+                    }
+                    .Remove => {
+                        w.put_by_app("")
+                        w.correcting = false
+                    }
+                    .Insert { at: .Some(at), text } => {
+                        if at <= n { w.at = cursor(at, at) }
+                        w.put_by_app(text)
+                    }
+                    // as without streaming: typed where the cursor is, over what is selected
+                    .Insert { at: .None, text } => w.put(text)
+                }
+            }
+            .Draw => w.draw()
+            .Report => {
+                let .Some(c) = first(mut w.reports) else { return .None }
+                let out = w.app.seen(c)
+                w.write(move out)
+            }
+            .Timer => {
+                w.touched = true
+                let n = w.app.edit
+                let out = w.app.late(n)
+                w.write(move out)
+            }
+            .Key => {
+                w.hand()
+                w.put("x")
+            }
+            .Delete => {
+                w.hand()
+                if w.at.a == w.at.b && w.at.a > 0 { w.at = cursor(w.at.a - 1, w.at.a) }
+                w.put("")
+            }
+            .Tap { at } => {
+                w.hand()
+                w.at = cursor(at, at)
+            }
+            .Choose { a, b } => {
+                w.hand()
+                w.at = cursor(a, b)
+                w.chosen = w.at
+            }
+        }
+        if w.edits.len() == 0 && w.reports.len() == 0 && w.at == w.told { w.passing = false }
+        .Some(w)
+    }
+
+    fn check(m: Self, w: World, mut broken: Vec<verify.FailureId>) {
+        if w.removed { broken.push(verify.FailureId.invariant("a character of somebody else was removed", .Custom("state"))) }
+        let quiet = w.edits.len() == 0 && w.reports.len() == 0 && w.at == w.told && !w.app.busy() && w.heard.len() == 0
+        if quiet && w.at.a < w.at.b && w.at != w.chosen {
+            broken.push(verify.FailureId.invariant("the app left its words selected", .Custom("state")))
+        }
+        if quiet && !w.touched && w.field != "u${w.before}${w.words}uu" {
+            broken.push(verify.FailureId.invariant("the newest words are not in the field", .Custom("state")))
+        }
+    }
+}
+
+impl verify.Named<Act> for Bounds {
+    fn action_name(m: Self, a: Act) -> str { "$a" }
+}
+
+fn holds(m: Bounds) needs { std.test.Asserts } {
+    let _ = verify.spec<Bounds, World, Act>(m).explore(.{ name: "hold" })
+}
+
+test "one press, three drafts, and the person does one thing" { holds(Bounds { presses: 1, drafts: 3, hands: 1 }) }
+
+test "one press, one draft, and the person does two things" { holds(Bounds { presses: 1, drafts: 1, hands: 2 }) }
+
+test "two presses, three drafts" { holds(Bounds { presses: 2, drafts: 3, hands: 0 }) }
+
+test "two presses, one draft, and the person does one thing" { holds(Bounds { presses: 2, drafts: 1, hands: 1 }) }
+
+// ---- the same in any script: Android counts an emoji as two
+
+fn utf16(s: str) -> Vec<u32> {
+    let out = Vec.new<u32>()
+    for x in s.chars() {
+        let c: u32 = x
+        if c < 0x10000 { out.push(c) } else {
+            out.push(0xd800 + ((c - 0x10000) >> 10))
+            out.push(0xdc00 + (c & 0x3ff))
+        }
+    }
+    out
+}
+
+/// A field that answers at once.
+fn answer(mut field: Vec<u32>, mut app: ptt.stream.Stream, move edits: Vec<ptt.stream.Edit>) {
+    let at = cursor(0, 0)
+    let all = move edits
+    while first(mut all) is .Some(e) {
+        match move e {
+            .Select { range } => at = range
+            .Remove => at = put(mut field, at, "")
+            .Insert { at: p, text } => at = put(mut field, if p is .Some(p) { cursor(p, p) } else { at }, text)
+        }
+        all.append_move(app.seen(at))
+    }
+}
+
+fn put(mut field: Vec<u32>, at: ptt.stream.Cursor, text: str) -> ptt.stream.Cursor {
+    let now = field[..at.a.to_u64()].to_vec()
+    now.append_copy(utf16(text))
+    let end = now.len().to_i64()
+    for u in field[at.b.to_u64()..] { now.push(u) }
+    field = now
+    cursor(end, end)
+}
+
+test "after any run of drafts the field holds the newest one, whatever the script" {
+    verify.property(seed: 110, trials: 4000) { mut t =>
+        let app = ptt.stream.Stream.new()
+        let before = "né 😀 "
+        let after = " 日本"
+        let field = utf16("$before$after")
+        let from = utf16(before).len().to_i64()
+        let _ = app.seen(cursor(from, from))
+        let right = true
+        for k in 0..t.pick(6) + 2 {
+            let words = ""
+            for _ in 0..t.pick(7) + 1 { words.push(["a", "b", " ", "é", "è", "😀", "😁", "日", "e\u{301}"][t.pick(9)]) }
+            let edits = if k == 0 { app.draft(words) } else if t.bool() { app.draft(words) } else { app.finish(words) }
+            answer(mut field, mut app, move edits)
+            if field != utf16("$before$words$after") { right = false }
+        }
+        right
+    }
+}
