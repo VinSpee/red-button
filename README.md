@@ -72,6 +72,8 @@ Measured on one Titan 2 (Dimensity 7300), with recorded sentences played into th
 | Let go until the words are ready, 2 s of speech | 150 to 230 ms |
 | 7 s of speech | 125 to 295 ms |
 | 23 s of speech | 115 to 400 ms |
+| Streaming: a word shows after you said it | about 0.8 s, nine in ten within 1.5 s |
+| Streaming: let go until the last words are right | up to 350 ms |
 | Loading the model, once | 0.3 s |
 | Size of the app, model included | 36 MB |
 
