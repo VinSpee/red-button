@@ -21,9 +21,22 @@ pub enum Edit {
     Remove
 }
 
+/// Does the field report its cursor since it took the text? Before the first report the cursor is only
+/// known as it was when the field started, which may be long ago, and Android may not pass the reports on.
+@derive(Copy, Eq, Hash, Show)
+pub enum Reports {
+    Missing
+    /// Android was asked to start anew with the field, and says so before it reports where the cursor is.
+    /// What comes before that is old.
+    Asked
+    Coming
+}
+
 @derive(Eq, Hash, Show)
 enum Step {
     Idle
+    /// Nothing is typed until the field that Android was asked for reports its cursor.
+    Asking
     /// Our words that are to go are being selected; the words that the field is to hold then.
     Selecting { words: str }
     /// The selected words are being removed, at this place, before the typing.
@@ -41,6 +54,7 @@ enum Step {
 pub struct Stream {
     /// Where the cursor is; none: the field does not say.
     pub at: Option<Cursor>
+    pub reports: Reports
     /// The press whose words are being typed; what it has typed so far, and where that begins.
     press: u64
     typed: str
@@ -48,6 +62,8 @@ pub struct Stream {
     step: Step
     /// What was selected last to be removed: our own words.
     marked: Option<Cursor>
+    /// The field started anew before it reported that selection.
+    loose: bool
     /// Counts the edits, so that a late timer is told from a timely one.
     pub edit: u64
     /// Somebody else changed the field: what is typed stays as it is.
@@ -59,7 +75,7 @@ pub struct Stream {
 }
 
 pub fn Stream.new() -> Stream {
-    Stream { at: .None, press: 0, typed: "", from: 0, step: .Idle, marked: .None, edit: 0, stopped: false, away: false, last: .None }
+    Stream { at: .None, reports: .Missing, press: 0, typed: "", from: 0, step: .Idle, marked: .None, loose: false, edit: 0, stopped: false, away: false, last: .None }
 }
 
 /// Words of `press` are the next in line, and behind them some of press `then`. False: those replace
@@ -72,6 +88,7 @@ pub fn Stream.takes(mut s: Stream, press: u64, draft: bool, then: Option<u64>) -
         s.typed = ""
         s.stopped = false
         s.away = false
+        s.loose = false
     }
     true
 }
@@ -82,9 +99,9 @@ pub fn Stream.busy(s: Stream) -> bool { !(s.step is .Idle) || s.last is .Some(_)
 /// This press has typed something.
 pub fn Stream.begun(s: Stream) -> bool { s.typed.len() > 0 }
 
-/// The cursor is known and nothing is selected, or that is about to be so.
+/// Nothing is selected where the cursor is, or that is not known yet but may be before the first words.
 pub fn Stream.can_begin(s: Stream) -> bool {
-    if !(s.step is .Idle) { return true }
+    if !(s.step is .Idle) || !(s.reports is .Coming) { return true }
     if s.at is .Some(c) { c.a == c.b } else { false }
 }
 
@@ -98,8 +115,18 @@ pub fn Stream.wrote(mut s: Stream, words: str) {
     s.edit += 1
 }
 
+/// Android is asked to start anew with the field, as that reports nothing. Not while busy.
+pub fn Stream.ask(mut s: Stream) {
+    s.reports = .Asked
+    s.step = .Asking
+    s.edit += 1
+}
+
 /// Something was typed past us: the cursor is unknown until the field reports it.
-pub fn Stream.lost(mut s: Stream) { s.at = .None }
+pub fn Stream.lost(mut s: Stream) {
+    s.at = .None
+    if s.reports is .Coming { s.reports = .Missing }
+}
 
 fn Stream.end(s: Stream) -> i64 { s.from + units(s.typed) }
 
@@ -110,6 +137,7 @@ fn Stream.wrong(s: Stream, words: str) -> Cursor { Cursor { a: s.from + units(s.
 pub fn Stream.draft(mut s: Stream, words: str) -> Vec<Edit> {
     if s.busy() || s.stopped { return [] }
     if s.typed.len() == 0 {
+        if !(s.reports is .Coming) { return [] }
         let .Some(c) = s.at else { return [] }
         if c.a != c.b { return [] }
         s.from = c.a
@@ -168,12 +196,21 @@ fn Stream.add_rest(mut s: Stream, words: str) -> Vec<Edit> {
 
 /// The field reports its cursor.
 pub fn Stream.seen(mut s: Stream, c: Cursor) -> Vec<Edit> {
+    if s.reports is .Asked { return [] }
+    s.reports = .Coming
+    if s.step is .Asking { s.step = .Idle }
     // Android also reports when only the keyboard's underline changed
     if s.at == .Some(c) { return [] }
     s.at = .Some(c)
     let out = Vec.new<Edit>()
     match std.mem.replace(mut s.step, .Idle) {
-        .Idle => if s.typed.len() > 0 { s.stopped = true }
+        .Idle | .Asking => {
+            if s.typed.len() > 0 { s.stopped = true }
+            if s.loose && s.marked == s.at {
+                s.loose = false
+                out.push(.Select { range: point(c.b) })
+            }
+        }
         .Typing => if c != point(s.end()) { s.stopped = true }
         // a field that reports once per drawn frame tells only where both edits end
         .Removing { at } => if c == point(s.end()) {} else if c == point(at) { s.step = .Typing } else { s.stopped = true }
@@ -204,7 +241,7 @@ pub fn Stream.late(mut s: Stream, n: u64) -> Vec<Edit> {
     if s.step is .Selecting { .. } { out.push(.Select { range: point(s.end()) }) }
     s.step = .Idle
     s.stopped = true
-    s.at = .None
+    s.lost()
     out.append_move(s.go_on())
     out
 }
@@ -212,8 +249,11 @@ pub fn Stream.late(mut s: Stream, n: u64) -> Vec<Edit> {
 /// A field takes the text now: another one, or the same one started again; none: its cursor is unknown.
 pub fn Stream.opened(mut s: Stream, at: Option<Cursor>, again: bool) -> Vec<Edit> {
     let out = Vec.new<Edit>()
+    let coming = s.reports is .Coming
     s.left()
+    s.reports = if again && coming { .Coming } else { .Missing }
     if again {
+        s.step = .Idle
         s.away = false
         // edits on their way to a field that starts again are dropped: our words would stay selected,
         // and the next key would type over them
@@ -231,8 +271,10 @@ pub fn Stream.left(mut s: Stream) {
         s.stopped = true
         s.away = true
     }
-    s.step = .Idle
-    s.at = .None
+    if s.step is .Selecting { .. } { s.loose = true }
+    // asked to start anew, Android may say so first
+    if !(s.step is .Asking) { s.step = .Idle }
+    s.lost()
 }
 
 /// Can a field of this kind, an android.text.InputType, take words while they are spoken? Not a terminal,
@@ -360,9 +402,57 @@ test "a field that does not answer in time is left alone" {
     assert s.draft("I want to").len() == 0
     assert s.finish("I want to ") == [.Insert { at: .Some(10), text: " to " }]
     let _ = s.late(s.edit)
-    assert !s.can_begin()
+    assert s.takes(2, true, .None)
+    assert s.draft("And").len() == 0
     let _ = s.seen(point(7))
-    assert s.can_begin()
+    assert s.draft("And") == [.Insert { at: .Some(7), text: "And" }]
+}
+
+test "until a field reports its cursor, nothing is typed early" {
+    for (again, early) in [(false, false), (true, true)] {
+        let s = Stream.new()
+        let _ = s.seen(point(4))
+        let _ = s.opened(.Some(point(4)), again)
+        assert s.can_begin()
+        assert (s.draft("I want").len() > 0) == early
+        if early { continue }
+        let _ = s.seen(point(6))
+        assert s.draft("I want") == [.Insert { at: .Some(6), text: "I want" }]
+    }
+}
+
+test "a cursor reported before Android was asked for it is not used" {
+    let s = Stream.new()
+    s.ask()
+    let _ = s.seen(point(3))
+    assert s.busy()
+    let _ = s.opened(.Some(point(3)), false)
+    assert s.busy()
+    let _ = s.seen(point(3))
+    assert s.takes(1, true, .None)
+    assert s.draft("I want") == [.Insert { at: .Some(3), text: "I want" }]
+}
+
+test "our selection is taken back where a field started anew, the person's own is left" {
+    let s = Stream.new()
+    let _ = s.seen(point(0))
+    assert s.takes(1, true, .None)
+    let _ = s.draft("I want")
+    let _ = s.seen(point(6))
+    assert s.draft("I won") == [.Select { range: cursor(3, 6) }]
+    let _ = s.opened(.Some(point(0)), false)
+    assert s.seen(cursor(3, 6)) == [.Select { range: point(6) }]
+    assert s.seen(point(6)).len() == 0
+    assert s.seen(cursor(3, 6)).len() == 0
+}
+
+test "without an answer to the asking, the words wait for the release" {
+    let s = Stream.new()
+    s.ask()
+    let _ = s.opened(.Some(point(3)), false)
+    let _ = s.late(s.edit)
+    assert s.takes(1, true, .None)
+    assert !s.busy() && s.draft("I want").len() == 0 && !s.begun()
 }
 
 test "a field that starts again gets the rest behind the words that are there, another one only the rest" {

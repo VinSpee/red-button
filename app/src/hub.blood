@@ -53,6 +53,8 @@ pub struct Hub {
     pub ready: std.sync.Atomic<bool>
     /// Since when the assistant's overlay is open; 0: it is not.
     pub overlay_ns: std.sync.Atomic<u64>
+    /// When Android was last asked to tell the cursor anew.
+    pub asked_ns: std.sync.Atomic<u64>
 }
 
 const HUB: std.hot.BoxKey<std.sync.Shared<Hub>> = std.hot.box_key<std.sync.Shared<Hub>>()
@@ -66,6 +68,7 @@ pub fn Hub.new() -> Hub {
         may_stream: std.sync.Atomic.new(false), streams: std.sync.Atomic.new(0u64),
         down_ns: std.sync.Atomic.new(0u64), up_ns: std.sync.Atomic.new(0u64), live_ns: std.sync.Atomic.new(0u64),
         peak: std.sync.Atomic.new(0u32), handler: std.sync.Atomic.new(0u64), ready: std.sync.Atomic.new(false), overlay_ns: std.sync.Atomic.new(0u64),
+        asked_ns: std.sync.Atomic.new(0u64),
     }
 }
 

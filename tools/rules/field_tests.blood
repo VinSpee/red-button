@@ -9,6 +9,7 @@
 //! with Jetpack Compose before 1.3 report changes of the text that way too. A cursor like the one
 //! reported last is not reported again, and a place behind the end of the text is ignored. A field that
 //! starts again or closes drops the calls that were sent to it before, and until the app has heard of it.
+//! Android may have cut the reports of a field off; they begin again when the app asks, in a press.
 //!
 //! Not covered, as Android has no call that does two things at once and the app does not read the field:
 //! - what the person does between the two calls of an edit, which puts the cursor at a place and then
@@ -90,6 +91,10 @@ struct World {
     unseen: bool
     /// What the person selected last.
     chosen: ptt.stream.Cursor
+    /// Android does not pass the field's reports on.
+    cut: bool
+    /// Where the cursor was when the field started.
+    began: ptt.stream.Cursor
     /// The person did something, or the field did not answer in time: what is typed then stays, and
     /// the newest words are not promised.
     touched: bool
@@ -118,7 +123,7 @@ enum Act {
 
 /// How often each thing may happen.
 @derive(Copy)
-struct Bounds { presses: u64, drafts: u64, hands: u64, moves: u64, frames: bool }
+struct Bounds { presses: u64, drafts: u64, hands: u64, moves: u64, frames: bool, cut: bool }
 
 fn first<T>(mut all: Vec<T>) -> Option<T> { try { .Some(all.remove(0)?) } catch { _ => .None } }
 
@@ -141,7 +146,7 @@ fn World.draw(mut w: World) {
     if w.at == w.told { return }
     w.told = w.at
     w.unseen = false
-    w.reports.push(.At { c: w.at })
+    if !w.cut { w.reports.push(.At { c: w.at }) }
 }
 
 fn World.call(mut w: World, move does: Does) {
@@ -203,6 +208,7 @@ fn World.opened(mut w: World, again: bool) {
     w.starts += 1
     w.open = w.starts
     w.told = w.at
+    w.began = w.at
     w.reports.push(.Opened { start: w.starts, c: w.at, again })
 }
 
@@ -224,14 +230,15 @@ fn World.hand(mut w: World) {
 
 impl verify.Model<World, Act> for Bounds {
     fn init(m: Self, mut out: Vec<World>) {
-        let at = cursor(1, 1)
+        // where reports are cut off, the person has moved on since the field started, and the app does not know
+        let at = if m.cut { cursor(2, 2) } else { cursor(1, 1) }
         let app = ptt.stream.Stream.new()
-        let _ = app.seen(at)
+        if m.cut { let _ = app.opened(.Some(cursor(1, 1)), false) } else { let _ = app.seen(at) }
         out.push(World {
             field: "uuu", at, told: at, reports: [], calls: [], app, heard: [], starts: 1, open: 1, known: 1,
             gone: "", aside: "", due: 0, dropped: false, slow: false, owed: 0, moves: m.moves, press: 0, held: false,
             words: "", before: "", drafts: m.drafts, presses: m.presses, hands: m.hands, passing: false,
-            correcting: false, unseen: false, chosen: at, touched: false, removed: false,
+            correcting: false, unseen: false, chosen: at, cut: m.cut, began: cursor(1, 1), touched: false, removed: false,
         })
     }
 
@@ -272,6 +279,16 @@ impl verify.Model<World, Act> for Bounds {
                 w.held = true
                 w.before.push(w.words)
                 w.words = ""
+                // as Brain.live does it
+                if w.app.reports is .Missing && !w.app.busy() && w.heard.len() == 0 {
+                    w.cut = false
+                    w.app.ask()
+                    w.due = w.app.edit
+                    if w.open > 0 {
+                        w.reports.push(.Opened { start: w.open, c: w.began, again: false })
+                        w.reports.push(.At { c: w.told })
+                    }
+                }
             }
             .Hear { words } => {
                 w.drafts -= 1
@@ -384,7 +401,8 @@ impl verify.Model<World, Act> for Bounds {
         if quiet && w.at.a < w.at.b && w.at != w.chosen {
             broken.push(verify.FailureId.invariant("the app left its words selected", .Custom("state")))
         }
-        if quiet && !w.touched && w.field != "u${w.before}${w.words}uu" {
+        let all_right = if m.cut { "uu${w.before}${w.words}u" } else { "u${w.before}${w.words}uu" }
+        if quiet && !w.touched && w.field != all_right {
             broken.push(verify.FailureId.invariant("the newest words are not in the field", .Custom("state")))
         }
     }
@@ -398,23 +416,27 @@ fn holds(m: Bounds) needs { std.test.Asserts } {
     let _ = verify.spec<Bounds, World, Act>(m).explore(.{ name: "hold" })
 }
 
-test "one press, three drafts, and the person does one thing" { holds(Bounds { presses: 1, drafts: 3, hands: 1, moves: 0, frames: false }) }
+test "one press, three drafts, and the person does one thing" { holds(Bounds { presses: 1, drafts: 3, hands: 1, moves: 0, frames: false, cut: false }) }
 
-test "one press, one draft, and the person does two things" { holds(Bounds { presses: 1, drafts: 1, hands: 2, moves: 0, frames: false }) }
+test "one press, one draft, and the person does two things" { holds(Bounds { presses: 1, drafts: 1, hands: 2, moves: 0, frames: false, cut: false }) }
 
-test "two presses, three drafts" { holds(Bounds { presses: 2, drafts: 3, hands: 0, moves: 0, frames: false }) }
+test "two presses, three drafts" { holds(Bounds { presses: 2, drafts: 3, hands: 0, moves: 0, frames: false, cut: false }) }
 
-test "two presses, one draft, and the person does one thing" { holds(Bounds { presses: 2, drafts: 1, hands: 1, moves: 0, frames: false }) }
+test "two presses, one draft, and the person does one thing" { holds(Bounds { presses: 2, drafts: 1, hands: 1, moves: 0, frames: false, cut: false }) }
 
-test "a field that reports once per frame: one press, three drafts" { holds(Bounds { presses: 1, drafts: 3, hands: 0, moves: 0, frames: true }) }
+test "a field that reports once per frame: one press, three drafts" { holds(Bounds { presses: 1, drafts: 3, hands: 0, moves: 0, frames: true, cut: false }) }
 
-test "a field that reports once per frame: one press, two drafts, and the person does one thing" { holds(Bounds { presses: 1, drafts: 2, hands: 1, moves: 0, frames: true }) }
+test "a field that reports once per frame: one press, two drafts, and the person does one thing" { holds(Bounds { presses: 1, drafts: 2, hands: 1, moves: 0, frames: true, cut: false }) }
 
-test "the field starts again, closes or gives way to another: one press, two drafts" { holds(Bounds { presses: 1, drafts: 2, hands: 0, moves: 2, frames: false }) }
+test "the field starts again, closes or gives way to another: one press, two drafts" { holds(Bounds { presses: 1, drafts: 2, hands: 0, moves: 2, frames: false, cut: false }) }
 
-test "the field starts again, closes or gives way to another: two presses, one draft" { holds(Bounds { presses: 2, drafts: 1, hands: 0, moves: 2, frames: false }) }
+test "the field starts again, closes or gives way to another: two presses, one draft" { holds(Bounds { presses: 2, drafts: 1, hands: 0, moves: 2, frames: false, cut: false }) }
 
-test "the field starts again or closes, and the person does one thing" { holds(Bounds { presses: 1, drafts: 1, hands: 1, moves: 1, frames: false }) }
+test "the field starts again or closes, and the person does one thing" { holds(Bounds { presses: 1, drafts: 1, hands: 1, moves: 1, frames: false, cut: false }) }
+
+test "the field's reports were cut off: two presses, two drafts" { holds(Bounds { presses: 2, drafts: 2, hands: 0, moves: 0, frames: false, cut: true }) }
+
+test "the field's reports were cut off: one press, two drafts, and the person does one thing" { holds(Bounds { presses: 1, drafts: 2, hands: 1, moves: 0, frames: false, cut: true }) }
 
 // ---- the same in any script: Android counts an emoji as two
 

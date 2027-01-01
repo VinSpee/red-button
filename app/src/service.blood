@@ -43,12 +43,7 @@ pub fn PttService.on_service_connected(mut s: PttService, this: android.accessib
 }
 
 fn PttService.connect(mut s: PttService, this: android.accessibilityservice.AccessibilityService) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
-    try {
-        // 0x8000: text can be written without being the keyboard
-        let info = this.get_service_info()?
-        info.set_field_flags(info.field_flags()? | 0x8000)?
-        this.set_service_info(info)?
-    } catch { e => complain("service settings: ${e.format()}") }
+    try { use_input_method(this, true)? } catch { e => complain("service settings: ${e.format()}") }
     let c = this.as_context()
     s.hub = the_hub(c)?
     let me = ns.android.runtime.Jni.new_global_ref(this.as_raw())?.raw
@@ -70,6 +65,14 @@ fn PttService.connect(mut s: PttService, this: android.accessibilityservice.Acce
     set_property("redbutton.running", "1")?
     let _ = h.send_empty_message(START)?
     log("service connected")?
+}
+
+/// With it, text can be written without being the keyboard, and Android tells where the cursor is.
+pub fn use_input_method(s: android.accessibilityservice.AccessibilityService, on: bool) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+    let info = s.get_service_info()?
+    let flags = info.field_flags()? | 0x8000
+    info.set_field_flags(if on { flags } else { flags ^ 0x8000 })?
+    s.set_service_info(info)?
 }
 
 fn PttService.clean_up(mut s: PttService, this: android.accessibilityservice.AccessibilityService) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {

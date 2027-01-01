@@ -37,7 +37,7 @@ const TAIL_MS: i64 = 120
 const CHECK_MS: i64 = 400
 /// How long to wait for the text field when typing through our own input method.
 const PATIENCE_MS: u64 = 3000
-/// How long a field may take to report an edit before it is left alone.
+/// How long a field may take to report an edit before it is left alone, or to start anew when asked to.
 const REPORT_MS: i64 = 300
 const OUR_IME: str = "me.vinspee.redbutton/.VoiceIME"
 const KEYBOARD_PX: i32 = 250
@@ -113,10 +113,12 @@ fn Brain.handle(mut b: Brain, what: i32, press: u64) needs { ns.android.runtime.
         b.restore_ime()?
         b.show_mode(0)?
         let at = b.stream.at
+        let reports = b.stream.reports
         with_hub(b.hub) { h =>
             if h.left.try_recv() is .Ok(l) {
                 b.heard = l.heard
                 b.stream = l.stream
+                b.stream.reports = reports
             }
         }
         b.edit(b.stream.opened(at, true))?
@@ -224,9 +226,12 @@ pub fn key_up(hub: i64) needs { ns.android.runtime.Jni } {
     }
 }
 
-/// The key went down: dictation where text can go, the phone's assistant where it cannot.
+/// The key went down: dictation where text can go, the phone's assistant where it cannot. A field that
+/// was asked to start anew a moment ago can look as if it was not there.
 pub fn pressed(hub: i64, service: u64) needs { ns.android.runtime.Jni } {
-    if in_text_field(service) { key_down(hub) } else { with_hub(hub) { h => tell(h, ASSIST, 0) } }
+    let asked = false
+    with_hub(hub) { h => asked = (std.perf.now_ns() - h.asked_ns.load(NOW)) / 1000000 < REPORT_MS.to_u64() }
+    if asked || in_text_field(service) { key_down(hub) } else { with_hub(hub) { h => tell(h, ASSIST, 0) } }
 }
 
 /// Android gives no connection when nothing that is focused takes text. When in doubt: yes, as the
@@ -338,7 +343,22 @@ fn Brain.live(mut b: Brain, press: u64) needs { ns.android.runtime.Jni } fails {
         ms = (h.live_ns.load(NOW) - h.down_ns.load(NOW)) / 1000000
     }
     log("mic live $ms ms after press")?
-    if buzz { b.vibrator()?.vibrate_vibration_effect(android.os.VibrationEffect.create_one_shot(20, 255)?)? }
+    if !buzz { return }
+    b.vibrator()?.vibrate_vibration_effect(android.os.VibrationEffect.create_one_shot(20, 255)?)?
+    // long before the first words, and not while words of an earlier press are on their way
+    if b.streams && !b.switched && b.stream.reports is .Missing && !b.stream.busy() && b.answered + 1 >= press { b.ask_for_cursor()? }
+}
+
+/// Has Android tell where the cursor is, now and from now on. Android 13 to 16 stop telling that in an
+/// app that is left for another one which is new to the service, and do not go on when the person comes
+/// back. When the service gives up its input method and asks for it again, they start anew in every app.
+fn Brain.ask_for_cursor(mut b: Brain) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+    let s = android.accessibilityservice.AccessibilityService.from_raw(b.service)
+    with_hub(b.hub) { h => h.asked_ns.store(std.perf.now_ns(), NOW) }
+    b.stream.ask()
+    b.later_with(LATE, b.stream.edit, REPORT_MS)?
+    use_input_method(s, false)?
+    use_input_method(s, true)?
 }
 
 /// Android gives silence to services it does not want to record; our input method may.
@@ -420,6 +440,8 @@ fn Brain.cursor_at(mut b: Brain, what: i32, start: i32, end: i32) needs { ns.and
     if what != CURSOR { b.look_at_field()? }
     let at: Option<ptt.stream.Cursor> = if start < 0 || end < 0 { .None } else { .Some(ptt.stream.cursor(start.to_i64(), end.to_i64())) }
     b.edit(if what == CURSOR && at is .Some(c) { b.stream.seen(c) } else { b.stream.opened(at, what != FIELD) })?
+    // a field that reports that it has no cursor need not be asked again
+    if what == CURSOR && at is .None { b.stream.reports = .Coming }
     b.write()?
 }
 
