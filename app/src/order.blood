@@ -32,6 +32,9 @@ fn any(found: (str, What) -> bool) -> bool {
     false
 }
 
+/// "Everywhere" comes out as "everyone" now and then. Only streaming takes that as the order: in a style's it stays text.
+fn for_all(what: What, fits: (str) -> bool) -> bool { fits("everywhere") || (what is .Streaming(_) && fits("everyone")) }
+
 /// Without marks and capitals.
 fn plain(text: str) -> str {
     let said = text.replace(".", "").replace(",", "").replace("!", "").replace("?", "")
@@ -44,7 +47,7 @@ pub fn order(text: str) -> Option<Order> {
     let out: Option<Order> = .None
     let _ = any({ phrase, what =>
         if said == phrase { out = .Some(Order { what, everywhere: false }) }
-        if said == "$phrase everywhere" { out = .Some(Order { what, everywhere: true }) }
+        if for_all(what, { all => said == "$phrase $all" }) { out = .Some(Order { what, everywhere: true }) }
         out is .Some(_)
     })
     out
@@ -55,7 +58,7 @@ pub fn order(text: str) -> Option<Order> {
 pub fn may_become_order(text: str) -> bool {
     let said = plain(text)
     let start = if said.contains(" ") { said.clone() } else { said[..said.floor_char_boundary(3)].clone() }
-    any({ phrase, what => "$phrase everywhere".starts_with(start) })
+    any({ phrase, what => for_all(what, { all => "$phrase $all".starts_with(start) }) })
 }
 
 test "an order is the whole of what was said" {
@@ -82,6 +85,9 @@ test "streaming has orders of its own" {
     assert order("Streaming mode off everywhere.") == .Some(Order { what: .Streaming(false), everywhere: true })
     assert order("Streaming mode of.") == .Some(Order { what: .Streaming(false), everywhere: false })
     assert order("Streaming mode of everywhere.") == .Some(Order { what: .Streaming(false), everywhere: true })
+    assert order("Streaming mode of everyone.") == .Some(Order { what: .Streaming(false), everywhere: true })
+    assert order("Streaming mode of everyone here.") is .None
+    assert order("Casual mode everyone.") is .None
     assert order("Streaming mode of operation.") is .None
     assert order("Streaming more.") == .Some(Order { what: .Streaming(true), everywhere: false })
     assert order("Streaming more off everywhere.") == .Some(Order { what: .Streaming(false), everywhere: true })
@@ -91,10 +97,10 @@ test "streaming has orders of its own" {
 }
 
 test "what may still become an order waits for the next word" {
-    for said in ["S", "Str", "Streaming", "Streaming mode", "Streaming mode, every", "Street.", "Casual.", "Which", "Switch to for", ""] {
+    for said in ["S", "Str", "Streaming", "Streaming mode", "Streaming mode, every", "Streaming mode of everyone", "Street.", "Casual.", "Which", "Switch to for", ""] {
         assert may_become_order(said)
     }
-    for said in ["So", "Streaming is", "Streaming mode is", "Streaming more videos", "Street food", "Casually I", "Maybe", "Été", "Which one", "Casual mode everywhere else"] {
+    for said in ["So", "Streaming is", "Streaming mode is", "Streaming more videos", "Streaming mode of everyone is", "Casual mode everyo", "Street food", "Casually I", "Maybe", "Été", "Which one", "Casual mode everywhere else"] {
         assert !may_become_order(said)
     }
 }
