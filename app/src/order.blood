@@ -16,7 +16,8 @@ const LEADS: [str; 6] = ["", "switch to ", "which to ", "witch to ", "twitch to 
 /// The recognizer tends to lose the first sound of "casual".
 const CASUAL: [str; 6] = ["casual", "friendly", "azual", "asual", "hasual", "usual"]
 const PROFESSIONAL: [str; 3] = ["professional", "formal", "work"]
-/// "Off" mostly comes out as "of" when nothing follows it.
+/// "Mode" comes out as "more" now and then, and "off" mostly as "of" when nothing follows it.
+const MODES: [str; 2] = ["mode", "more"]
 const STREAMING: [(str, bool); 4] = [("", true), (" on", true), (" off", false), (" of", false)]
 
 /// Goes through everything that is an order, until `found` says so.
@@ -24,7 +25,9 @@ fn any(found: (str, What) -> bool) -> bool {
     for lead in LEADS {
         for w in CASUAL { if found("$lead$w mode", .Style(.Casual)) { return true } }
         for w in PROFESSIONAL { if found("$lead$w mode", .Style(.Professional)) { return true } }
-        for (end, on) in STREAMING { if found("${lead}streaming mode$end", .Streaming(on)) { return true } }
+        for m in MODES {
+            for (end, on) in STREAMING { if found("${lead}streaming $m$end", .Streaming(on)) { return true } }
+        }
     }
     false
 }
@@ -80,6 +83,9 @@ test "streaming has orders of its own" {
     assert order("Streaming mode of.") == .Some(Order { what: .Streaming(false), everywhere: false })
     assert order("Streaming mode of everywhere.") == .Some(Order { what: .Streaming(false), everywhere: true })
     assert order("Streaming mode of operation.") is .None
+    assert order("Streaming more.") == .Some(Order { what: .Streaming(true), everywhere: false })
+    assert order("Streaming more off everywhere.") == .Some(Order { what: .Streaming(false), everywhere: true })
+    assert order("Streaming more videos.") is .None
     assert order("Streaming is off.") is .None
     assert order("Streaming mode is nice.") is .None
 }
@@ -88,7 +94,7 @@ test "what may still become an order waits for the next word" {
     for said in ["S", "Str", "Streaming", "Streaming mode", "Streaming mode, every", "Street.", "Casual.", "Which", "Switch to for", ""] {
         assert may_become_order(said)
     }
-    for said in ["So", "Streaming is", "Streaming mode is", "Street food", "Casually I", "Maybe", "Été", "Which one", "Casual mode everywhere else"] {
+    for said in ["So", "Streaming is", "Streaming mode is", "Streaming more videos", "Street food", "Casually I", "Maybe", "Été", "Which one", "Casual mode everywhere else"] {
         assert !may_become_order(said)
     }
 }
