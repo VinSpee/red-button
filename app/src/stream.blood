@@ -46,6 +46,8 @@ pub struct Stream {
     typed: str
     from: i64
     step: Step
+    /// What was selected last to be removed: our own words.
+    marked: Option<Cursor>
     /// Counts the edits, so that a late timer is told from a timely one.
     pub edit: u64
     /// Somebody else changed the field: what is typed stays as it is.
@@ -57,7 +59,7 @@ pub struct Stream {
 }
 
 pub fn Stream.new() -> Stream {
-    Stream { at: .None, press: 0, typed: "", from: 0, step: .Idle, edit: 0, stopped: false, away: false, last: .None }
+    Stream { at: .None, press: 0, typed: "", from: 0, step: .Idle, marked: .None, edit: 0, stopped: false, away: false, last: .None }
 }
 
 /// Words of `press` are the next in line, and behind them some of press `then`. False: those replace
@@ -136,6 +138,7 @@ fn Stream.turn_into(mut s: Stream, words: str) -> Vec<Edit> {
     let wrong = s.wrong(words)
     if wrong.a < wrong.b {
         s.step = .Selecting { words: words.clone() }
+        s.marked = .Some(wrong)
         return [.Select { range: wrong }]
     }
     let more = words[s.typed.len()..].clone()
@@ -196,7 +199,7 @@ pub fn Stream.seen(mut s: Stream, c: Cursor) -> Vec<Edit> {
 
 /// The field did not report in time what edit `n` did.
 pub fn Stream.late(mut s: Stream, n: u64) -> Vec<Edit> {
-    if n != s.edit || s.step is .Idle { return [] }
+    if n != s.edit || !s.busy() { return [] }
     let out = Vec.new<Edit>()
     if s.step is .Selecting { .. } { out.push(.Select { range: point(s.end()) }) }
     s.step = .Idle
@@ -206,16 +209,30 @@ pub fn Stream.late(mut s: Stream, n: u64) -> Vec<Edit> {
     out
 }
 
-/// Another field takes the text now, or the same one started again; none: the cursor is unknown, or
-/// no field takes text.
-pub fn Stream.opened(mut s: Stream, at: Option<Cursor>) -> Vec<Edit> {
+/// A field takes the text now: another one, or the same one started again; none: its cursor is unknown.
+pub fn Stream.opened(mut s: Stream, at: Option<Cursor>, again: bool) -> Vec<Edit> {
+    let out = Vec.new<Edit>()
+    s.left()
+    if again {
+        s.away = false
+        // edits on their way to a field that starts again are dropped: our words would stay selected,
+        // and the next key would type over them
+        if at is .Some(c) && s.marked == at { out.push(.Select { range: point(c.b) }) }
+    }
+    s.at = at
+    out.append_move(s.go_on())
+    out
+}
+
+/// No field takes the text now. It gives no edits, as Android still offers the old connection while it
+/// says so, and drops what is typed there: words that wait go into the next field, or are `late`.
+pub fn Stream.left(mut s: Stream) {
     if s.typed.len() > 0 {
         s.stopped = true
         s.away = true
     }
     s.step = .Idle
-    s.at = at
-    s.go_on()
+    s.at = .None
 }
 
 /// Can a field of this kind, an android.text.InputType, take words while they are spoken? Not a terminal,
@@ -346,6 +363,33 @@ test "a field that does not answer in time is left alone" {
     assert !s.can_begin()
     let _ = s.seen(point(7))
     assert s.can_begin()
+}
+
+test "a field that starts again gets the rest behind the words that are there, another one only the rest" {
+    for (again, at, rest) in [(true, 10i64, " to go "), (true, 0, "to go "), (false, 2, "to go ")] {
+        let s = Stream.new()
+        let _ = s.seen(point(4))
+        let _ = s.draft("I want")
+        let _ = s.seen(point(10))
+        if !again { s.left() }
+        assert s.opened(.Some(point(at)), again).len() == 0
+        assert s.draft("I won't").len() == 0
+        assert s.finish("I want to go ") == [.Insert { at: .Some(at), text: rest.clone() }]
+    }
+}
+
+test "words that wait when the field closes go into the next one, or elsewhere when none opens" {
+    for opens in [true, false] {
+        let s = Stream.new()
+        let _ = s.seen(point(4))
+        let _ = s.draft("I want two")
+        let _ = s.seen(point(14))
+        assert s.finish("I want to go ") == [.Select { range: Cursor { a: 12, b: 14 } }]
+        s.left()
+        assert s.busy()
+        if opens { assert s.opened(.Some(point(0)), false) == [.Insert { at: .Some(0), text: "go " }] }
+        else { assert s.late(s.edit) == [.Insert { at: .None, text: "go " }] }
+    }
 }
 
 test "nothing is typed early where the cursor is unknown or text is selected" {

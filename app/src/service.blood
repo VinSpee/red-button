@@ -146,14 +146,13 @@ fn Field.tell(mut f: Field, what: i32, start: i32, end: i32) needs { ns.android.
 
 pub fn Field.on_start_input(mut f: Field, this: android.accessibilityservice.InputMethod, info: Option<android.view_.inputmethod.EditorInfo>, restarting: bool) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
     let _ = this
-    let _ = restarting
     let .Some(i) = info else { return }
-    f.tell(FIELD, i.field_initialSelStart()?, i.field_initialSelEnd()?)?
+    f.tell(if restarting { AGAIN } else { FIELD }, i.field_initialSelStart()?, i.field_initialSelEnd()?)?
 }
 
 pub fn Field.on_finish_input(mut f: Field, this: android.accessibilityservice.InputMethod) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
     let _ = this
-    f.tell(FIELD, -1, -1)?
+    f.tell(LEFT, 0, 0)?
 }
 
 pub fn Field.on_update_selection(mut f: Field, this: android.accessibilityservice.InputMethod, old_start: i32, old_end: i32, start: i32, end: i32, from: i32, to: i32) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {

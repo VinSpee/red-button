@@ -15,8 +15,7 @@ pub const START: i32 = 11
 pub const ASSIST: i32 = 12
 pub const CLOSE: i32 = 13
 pub const CLOSED: i32 = 14
-/// Another text field has the cursor, or the same one started again: both ends of its selection; -1:
-/// unknown, or there is no field.
+/// Another text field has the cursor: both ends of its selection; -1: unknown.
 pub const FIELD: i32 = 15
 pub const CURSOR: i32 = 16
 /// The time is up in which the field reports an edit.
@@ -25,6 +24,10 @@ pub const LATE: i32 = 17
 pub const CHOSEN: i32 = 18
 /// The service ends; another may follow in the same process.
 pub const END: i32 = 19
+/// As FIELD, for the same field, which started again.
+pub const AGAIN: i32 = 20
+/// No text field has the cursor any more.
+pub const LEFT: i32 = 21
 
 /// A press shorter than this is a tap: too short for a word.
 const TAP_MS: u64 = 300
@@ -71,7 +74,7 @@ pub fn Brain.handle_message(mut b: Brain, this: android.os.Handler_Callback, msg
     // an error here must not take the whole service down
     try {
         let what = msg.field_what()?
-        if what == FIELD || what == CURSOR { b.cursor_at(what == FIELD, msg.field_arg1()?, msg.field_arg2()?)? }
+        if what == FIELD || what == AGAIN || what == CURSOR { b.cursor_at(what, msg.field_arg1()?, msg.field_arg2()?)? }
         else { b.handle(what, msg.field_arg1()?.to_u64())? }
     } catch { e => complain(e.format()) }
     let may = b.streams && !b.switched && b.stream.can_begin()
@@ -101,6 +104,7 @@ fn Brain.handle(mut b: Brain, what: i32, press: u64) needs { ns.android.runtime.
         b.edit(b.stream.late(press))?
         b.write()?
     }
+    else if what == LEFT { b.stream.left() }
     else if what == CHOSEN { b.look_at_field()? }
     else if what == END { with_hub(b.hub) { h => let _ = h.left.send(Left { heard: std.mem.take(mut b.heard), stream: std.mem.replace(mut b.stream, ptt.stream.Stream.new()) }) } }
     else if what == START {
@@ -115,7 +119,7 @@ fn Brain.handle(mut b: Brain, what: i32, press: u64) needs { ns.android.runtime.
                 b.stream = l.stream
             }
         }
-        b.edit(b.stream.opened(at))?
+        b.edit(b.stream.opened(at, true))?
         b.write()?
         b.look_at_field()?
     }
@@ -412,10 +416,10 @@ fn Brain.write_last(mut b: Brain, s: Said) needs { ns.android.runtime.Jni } fail
 // ---- streaming mode: words typed while the key is held
 
 /// The field says where its cursor is, or that it has just become the one that takes text.
-fn Brain.cursor_at(mut b: Brain, opened: bool, start: i32, end: i32) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
-    if opened { b.look_at_field()? }
+fn Brain.cursor_at(mut b: Brain, what: i32, start: i32, end: i32) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+    if what != CURSOR { b.look_at_field()? }
     let at: Option<ptt.stream.Cursor> = if start < 0 || end < 0 { .None } else { .Some(ptt.stream.cursor(start.to_i64(), end.to_i64())) }
-    b.edit(if !opened && at is .Some(c) { b.stream.seen(c) } else { b.stream.opened(at) })?
+    b.edit(if what == CURSOR && at is .Some(c) { b.stream.seen(c) } else { b.stream.opened(at, what != FIELD) })?
     b.write()?
 }
 
