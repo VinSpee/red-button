@@ -12,7 +12,7 @@ It is written in [Blood](https://github.com/anomalyco/blood). The only Java is f
 
 ## What it needs
 
-- An Android phone with a key to spare. That can be a side key, a volume key, the button on a headset, or a key on a keyboard or clicker. The only phone it has been tried on is a **Unihertz Titan 2**; other keys have been tried on Android's emulator.
+- An Android phone with a key to spare. That can be a side key, a volume key, the button on a wired headset, or a key on a keyboard or clicker. The only phone it has been tried on is a **Unihertz Titan 2**; other keys have been tried on Android's emulator.
 - Android 13 or later, and a 64-bit ARM processor with the ARMv8.2 dot product and half-precision instructions. It crashes without them.
 - A computer with [adb](https://developer.android.com/tools/releases/platform-tools), once, for the setup.
 - English. The model also knows Russian and Ukrainian, but the app asks it for English.
@@ -50,7 +50,7 @@ Until you set another one, the talk key is the red key of the Titan 2, which has
 
 The assistant is the one chosen under Default apps. It has been tried with Gemini.
 
-The talk key does nothing else any more. A volume key no longer changes the volume, and the button on a headset no longer plays or pauses, in a text field or anywhere else. All other keys work as before.
+While the screen is on, the talk key does nothing else any more. A volume key no longer changes the volume, and the button on a wired headset no longer plays or pauses, in a text field or anywhere else. With the screen off, Red Button does not get the key, and it does what it did before. All other keys work as before.
 
 A key is known by the code that Android gives it, so the same key on another keyboard is the talk key too. A key that Android has no code for is known by its scan code, such as "scan 250".
 
@@ -115,7 +115,7 @@ Android warns that an accessibility service can read the screen and watch keys. 
 - A tap shorter than about a quarter of a second types nothing.
 - If the talk key does nothing at all, check that Red Button is still on under Accessibility settings.
 - There is one talk key at a time. Home, Back and App switch cannot be it, as there is no way around the phone without them.
-- Some keys never reach an app, so they cannot be the talk key. Android keeps the power key to itself, and some makers keep a side key for their own push-to-talk app.
+- Some keys never reach an app, so they cannot be the talk key. Android keeps the power key to itself and hands the buttons of a Bluetooth headset straight to the app that plays, and some makers keep a side key for their own push-to-talk app.
 - The app is not on Google Play and not registered with Google's developer verification.
 
 ## Build it yourself
