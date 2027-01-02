@@ -23,13 +23,16 @@ for try in 1 2 3 4; do
   case "$(settings get secure enabled_accessibility_services)" in *"$P/"*) ON=yes; break ;; esac
 done
 
-# Let the red button's own key through. The phone's push-to-talk mode sends broadcasts instead, and Android
-# holds those back 500 ms for an app that is not on the screen.
-settings put system func1_smartkey_ptt_app_enable 0
-settings put system func1_programmable_key_enable 1
-
 echo "Phone:         $(getprop ro.product.model)"
 echo "Accessibility: ${ON:-NO. Turn on Red Button under Settings, Accessibility}"
 echo "Keyboard:      $(settings get secure default_input_method)"
-echo "Red button:    $(settings get system func1_programmable_key_enable) (1 is right)"
+case "$(getprop ro.product.manufacturer | tr A-Z a-z)" in
+  unihertz)
+    # Let the red key itself through. The phone's push-to-talk mode sends broadcasts instead, and Android
+    # holds those back 500 ms for an app that is not on the screen.
+    settings put system func1_smartkey_ptt_app_enable 0
+    settings put system func1_programmable_key_enable 1
+    echo "Red key:       $(settings get system func1_programmable_key_enable) (1 is right)" ;;
+  *) echo "Talk key:      open Red Button, press \"Set the talk key\", then press the key you want to use" ;;
+esac
 exit
