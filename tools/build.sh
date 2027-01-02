@@ -42,7 +42,7 @@ fi
 
 if [ "${1:-}" = --check ]; then
     rm -rf "$W"; mkdir -p "$W/src"; cp tools/rules/package.* "$W/"
-    cp app/src/{hub,key,order,stream,style}.blood tools/rules/*_tests.blood "$W/src/"
+    cp app/src/{checks,hub,key,look,order,stream,style}.blood tools/rules/*_tests.blood "$W/src/"
     cd "$W"; "$BLOOD" pkg fetch; exec "$BLOOD" test
 fi
 
@@ -145,9 +145,9 @@ with zipfile.ZipFile(sys.argv[1]) as a, zipfile.ZipFile(sys.argv[2], 'w') as b:
         b.writestr(i, data)
 P
 cp "$DEPS"/{en-ru-uk.tzf.gz,silero_vad.onnx.gz} "$W/apk/assets/"
-mkdir -p "$W/apk/assets/licenses"; cp packages/blood-stt/THIRD-PARTY.md "$W/apk/assets/licenses/blood-stt.md"; cp LICENSE THIRD-PARTY.md licenses/* "$W/apk/assets/licenses/"
+mkdir -p "$W"/apk/assets/{fonts,licenses}; cp app/fonts/*.ttf "$W/apk/assets/fonts/"; cp packages/blood-stt/THIRD-PARTY.md "$W/apk/assets/licenses/blood-stt.md"; cp LICENSE THIRD-PARTY.md licenses/* "$W/apk/assets/licenses/"
 # the app reads its model straight from the APK, so it is stored, not compressed
-(cd "$W/apk"; zip -qr ../app.apk lib assets/licenses; zip -q0 ../app.apk assets/*.gz)
+(cd "$W/apk"; zip -qr ../app.apk lib assets/fonts assets/licenses; zip -q0 ../app.apk assets/*.gz)
 if [ -n "$tests" ]; then
     mkdir -p "$OUT/tests"; cp "$W/dex/classes.dex" "$W/apk/lib/arm64-v8a/libredbutton.so" "$OUT/tests/"; cp "$W/app.apk" "$OUT/tests/models.apk"; ls -l "$OUT/tests"
 else

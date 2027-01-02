@@ -66,13 +66,19 @@ To change the app you are in, hold the talk key in one of its text fields and sa
 
 ## Streaming
 
-Red Button can type while you talk, instead of when you let go. This is off at first. Open Red Button and turn on **Streaming: type while I talk**, for all apps. To change only the app you are in, hold the talk key in one of its text fields and say **"streaming mode"** or **"streaming mode off"**, and nothing else. With "everywhere" after it, that changes all apps.
+Red Button can type while you talk, instead of when you let go. This is off at first. Open Red Button and, under Streaming, turn on **Type while I talk**, for all apps. To change only the app you are in, hold the talk key in one of its text fields and say **"streaming mode"** or **"streaming mode off"**, and nothing else. With "everywhere" after it, that changes all apps.
 
 Words appear once two hearings agree on them, or when you pause. Some are still corrected until you let go. The mark at the end of a sentence comes with the next word, or when you let go.
 
 It only ever takes back words of the same press, unless you select or delete text at the very instant at which it corrects or types a word: then a little of your own text can go too, as Android cannot select and remove in one step. If you or the app moves the cursor while you hold the key, the words that are there stay as they are, and the next ones go in at the cursor. So you can talk on in an app that takes each phrase out of its text field to speak or send it. If you type while you talk, your letters and the words can mix. While text is selected, the words wait until it no longer is, or until you let go.
 
 Some fields get their words when you let go, as without streaming: terminals, passwords, fields that do not say where the cursor is, and any field in which text is selected when you press the key. All fields do so when Red Button's screen says that the microphone needs the keyboard switch.
+
+## Red Button's own screen
+
+Open Red Button to try it: the screen starts with a text field. The line under the field says whether all is well, and names the first thing that is not. Under **Checks**, the screen lists each of these things, and how fast the last press was.
+
+The screen is light or dark, as the phone is. **Black look** at the top makes it black, whatever the phone does.
 
 ## How fast it is
 
@@ -102,6 +108,7 @@ On 90 clips of synthetic speech, two thirds of them with noise added, it got abo
 - `app/src/brain.blood` decides where the words go, and what a press of the talk key means.
 - `app/src/stream.blood` turns the words that streaming has typed into the newest ones, and knows when to leave the field alone.
 - `app/src/order.blood` has what can be said to Red Button itself, and `app/src/style.blood` the rules for casual and professional writing.
+- `app/src/screen.blood` is the app's own screen. `app/src/parts.blood` draws Android's own views in the app's look, `app/src/look.blood` has the colors, and `app/src/checks.blood` has what the screen says about whether all is well.
 - `app/src/overlay.blood` is an activity with nothing to see. Android lets only the app in front call up the assistant's overlay, so this one is in front for half a second.
 - `packages/blood-stt` is a changed copy of [blood-stt](https://github.com/forktheseguys/blood-stt), which runs the [TinyASR](https://github.com/dkaraush/tinyasr) model. [CHANGES.md](packages/blood-stt/CHANGES.md) lists the changes.
 
@@ -130,7 +137,7 @@ tools/build.sh
 
 It writes `out/red-button-unsigned.apk`. Sign it with a key of your own. Android will not install it over a copy signed with another key.
 
-`tools/build.sh --check` runs the tests that need no phone. Among them, [key_tests.blood](tools/rules/key_tests.blood) puts four keys through every order of presses and releases, while the talk key is set anew and the screen goes off, to check that the other keys keep working. [hub_tests.blood](tools/rules/hub_tests.blood) checks that a press that the screen ends leaves the next one alone. [field_tests.blood](tools/rules/field_tests.blood) puts streaming's typing through every order of a few drafts, key presses and cursor moves, to check that it never removes a character that it did not type, apart from the instants listed at the top of that file, and that no word waits while the field can take it.
+`tools/build.sh --check` runs the tests that need no phone. Among them, [key_tests.blood](tools/rules/key_tests.blood) puts four keys through every order of presses and releases, while the talk key is set anew and the screen goes off, to check that the other keys keep working. [hub_tests.blood](tools/rules/hub_tests.blood) checks that a press that the screen ends leaves the next one alone. [field_tests.blood](tools/rules/field_tests.blood) puts streaming's typing through every order of a few drafts, key presses and cursor moves, to check that it never removes a character that it did not type, apart from the instants listed at the top of that file, and that no word waits while the field can take it. [look_tests.blood](tools/rules/look_tests.blood) measures the contrast of the words and the controls on the app's screen, and [checks_tests.blood](tools/rules/checks_tests.blood) checks what the screen says in every state of the app.
 
 `tools/build.sh --hearing` checks with a recorded voice that streaming shows all your words when you pause. It needs an ARM processor, as the recognizer here is built for one.
 

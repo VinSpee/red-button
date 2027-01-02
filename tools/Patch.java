@@ -22,6 +22,8 @@ public class Patch { static final int V=8;
   re(z,d,SR,v->{m(v,9,"isOnDeviceRecognitionAvailable","(Landroid/content/Context;)Z");m(v,9,"createOnDeviceSpeechRecognizer","(Landroid/content/Context;)L"+SR+";");m(v,1,"triggerModelDownload","(Landroid/content/Intent;)V");m(v,1,"checkRecognitionSupport","(Landroid/content/Intent;Ljava/util/concurrent/Executor;Landroid/speech/RecognitionSupportCallback;)V");});
   re(z,d,RI,v->{for(String x:new String[]{"","_CHANNEL_COUNT","_ENCODING","_SAMPLING_RATE"})c(v,"EXTRA_AUDIO_SOURCE"+x,"android.speech.extra.AUDIO_SOURCE"+x);});
   re(z,d,AS,v->{m(v,17,"getInputMethod","()L"+IM+";");m(v,1,"onCreateInputMethod","()L"+IM+";");});
+  p(z,d,"android/view/View",v->{m(v,1,"setAccessibilityHeading","(Z)V");m(v,1,"setScreenReaderFocusable","(Z)V");m(v,1,"setFocusedByDefault","(Z)V");});
+  p(z,d,"android/widget/TextView",v->{m(v,1,"getTextCursorDrawable","()Landroid/graphics/drawable/Drawable;");m(v,1,"setTextCursorDrawable","(Landroid/graphics/drawable/Drawable;)V");});
   p(z,d,"android/system/Os",v->m(v,9,"fcntlInt","(Ljava/io/FileDescriptor;II)I"));
   n(d,"android/speech/RecognitionSupport",17,v->{});
   n(d,"android/speech/RecognitionSupportCallback",1537,v->{m(v,1025,"onSupportResult","(Landroid/speech/RecognitionSupport;)V");m(v,1025,"onError","(I)V");});

@@ -7,6 +7,7 @@ Red Button as a whole is under the GNU General Public License, version 3 or late
 | `packages/blood-stt`, changed | [forktheseguys/blood-stt](https://github.com/forktheseguys/blood-stt), commit 25a6f15 | GPL-3.0-or-later; its own `THIRD-PARTY.md` names what it is made from |
 | The speech model `en-ru-uk.tzf.gz`, in the APK | [dkaraush/tinyasr](https://github.com/dkaraush/tinyasr), commit c2e03f2 | Apache-2.0. Trained mainly on [YODAS v3](https://huggingface.co/datasets/espnet/yodas3), CC BY 3.0 |
 | The voice detector `silero_vad.onnx.gz`, in the APK | [snakers4/silero-vad](https://github.com/snakers4/silero-vad), as packed by tinyasr | MIT |
+| The typeface iA Writer Quattro S, Regular and Bold, unchanged, in the APK | [iaolo/iA-Fonts](https://github.com/iaolo/iA-Fonts) | SIL Open Font License 1.1, in `licenses/iAWriterQuattro.md` and in the APK |
 | The Android runtime and the binding generator, downloaded by the build | [herefishyfish/nativescript-android-blood](https://github.com/herefishyfish/nativescript-android-blood), commit 0a2fa64 | Apache-2.0 |
 | How the button is heard and words are typed, the keyboard fallback and the setup | rewritten in Blood from `voiceptt` in [bones7456/titan2e](https://github.com/bones7456/titan2e), commit f1f2182 | MIT, below |
 | Blood's standard library, in the compiled app | [Blood](https://github.com/anomalyco/blood) 0.0.23 | see the `THIRD-PARTY-NOTICES.md` that comes with Blood |

@@ -1,0 +1,65 @@
+//! Words on the app's screen can be read and its controls be seen, whatever the look: measured on the
+//! app's real colors (app/src/look.blood) by the formula of WCAG 2, for words in each tone and for every
+//! control in every state. The limits are WCAG's: 4.5 to 1 for words, 3 to 1 for the edge of a control.
+//!
+//! Not covered: the edge of a button that is off, which is weak on purpose and which WCAG leaves out, and what
+//! Android draws itself: selected text and the mark of the keyboard's focus.
+namespace ptt.look.tests
+
+fn light(channel: u32) -> f64 {
+    let x = channel.to_f64() / 255.0
+    if x <= 0.04045 { x / 12.92 } else { std.f64.pow((x + 0.055) / 1.055, 2.4) }
+}
+
+fn brightness(rgb: u32) -> f64 { 0.2126 * light(rgb >> 16) + 0.7152 * light((rgb >> 8) & 0xFF) + 0.0722 * light(rgb & 0xFF) }
+
+fn contrast(a: u32, b: u32) -> f64 {
+    let (x, y) = (brightness(a), brightness(b))
+    if x > y { (x + 0.05) / (y + 0.05) } else { (y + 0.05) / (x + 0.05) }
+}
+
+test "the measure gives what WCAG says for black, white and a gray at its limit" {
+    assert contrast(0x000000, 0xFFFFFF) > 20.99 && contrast(0x000000, 0xFFFFFF) < 21.01
+    assert contrast(0x767676, 0xFFFFFF) > 4.5
+    assert contrast(0x777777, 0xFFFFFF) < 4.5
+}
+
+/// What was measured under the limit, for the message of a test that fails.
+fn under(mut weak: Vec<str>, limit: f64, a: u32, b: u32, what: str) { if contrast(a, b) < limit { weak.push("$what: ${contrast(a, b)}") } }
+
+test "words reach 4.5 to 1 on what is behind them, in every look, tone, control and state" {
+    let weak: Vec<str> = []
+    for shade in ptt.look.shades() {
+        let c = ptt.look.colors(shade)
+        for tone in [ptt.look.Tone.Ink, ptt.look.Tone.Soft, ptt.look.Tone.Red] { under(mut weak, 4.5, c.words(tone), c.page, "$shade $tone") }
+        for kind in [ptt.look.Kind.Main, ptt.look.Kind.Plain, ptt.look.Kind.Quiet] {
+            for state in [ptt.look.State.Rest, ptt.look.State.Pressed, ptt.look.State.Off] {
+                let drawn = c.button(kind, state)
+                under(mut weak, 4.5, drawn.words, drawn.fill ?? c.page, "$shade $kind $state")
+            }
+        }
+        under(mut weak, 4.5, c.ink, c.mark, "$shade, the label of a switch that is pressed")
+    }
+    assert weak == []
+}
+
+test "what shows a control reaches 3 to 1 on both of its sides, in every look" {
+    let weak: Vec<str> = []
+    for shade in ptt.look.shades() {
+        let c = ptt.look.colors(shade)
+        for state in [ptt.look.State.Rest, ptt.look.State.Pressed] {
+            under(mut weak, 3.0, c.button(.Main, state).fill ?? c.page, c.page, "$shade Main $state")
+            let plain = c.button(.Plain, state)
+            for side in [c.page, plain.fill ?? c.page] { under(mut weak, 3.0, plain.edge ?? c.page, side, "$shade Plain $state") }
+        }
+        for on in [false, true] {
+            let track = c.track(on)
+            // the mark comes behind the whole switch while it is pressed
+            for behind in [c.page, c.mark] {
+                under(mut weak, 3.0, track.edge ?? behind, behind, "$shade, the track of a switch, on: $on")
+                under(mut weak, 3.0, track.words, track.fill ?? behind, "$shade, the knob of a switch, on: $on")
+            }
+        }
+    }
+    assert weak == []
+}

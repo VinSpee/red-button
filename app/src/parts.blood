@@ -1,0 +1,276 @@
+//! Android's own views in the app's look: how each is drawn, and how they share the room there is.
+namespace ptt
+
+/// What a view of the screen is, which decides how it is drawn.
+@derive(Copy)
+pub enum Part {
+    Field
+    Heading
+    Words { tone: ptt.look.Tone }
+    Note
+    Button { kind: ptt.look.Kind }
+    Switch
+    Rule
+}
+
+@derive(Copy)
+pub struct Look {
+    pub c: ptt.look.Colors
+    /// The Bold file gives its weight as 400, so Android cannot tell the two apart: each is asked for by itself.
+    pub regular: android.graphics.Typeface
+    pub bold: android.graphics.Typeface
+    pub density: f32
+}
+
+/// A color as Android has it, with nothing seen through it.
+pub fn solid(rgb: u32) -> i32 { rgb.to_i32() - 0x1000000 }
+
+pub fn Look.px(l: Look, dp: f32) -> i32 { (l.density * dp + 0.5).to_i32() }
+
+// ---- how a view is drawn
+
+/// The typeface and the size, which stay, whatever the colors.
+pub fn Look.shape(l: Look, v: android.widget.TextView, part: Part) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+    let (size, bold): (f32, bool) = match part {
+        .Field => (24.0, false)
+        .Heading | .Button { kind: .Main } => (17.0, true)
+        .Words { .. } => (17.0, false)
+        .Note | .Button { .. } | .Switch | .Rule => (15.0, false)
+    }
+    v.set_typeface(if bold { l.bold } else { l.regular })?
+    v.set_text_size(size)?
+    v.set_letter_spacing(0.0)?
+    v.set_include_font_padding(false)?
+}
+
+pub fn Look.draw(l: Look, v: android.view_.View, part: Part) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+    let text = android.widget.TextView.from_raw(v.as_raw())
+    match part {
+        .Heading => text.set_text_color(solid(l.c.ink))?
+        .Words { tone } => text.set_text_color(solid(l.c.words(tone)))?
+        .Note => text.set_text_color(solid(l.c.soft))?
+        .Rule => v.set_background_color(solid(l.c.rule))?
+        .Field => {
+            text.set_text_color(solid(l.c.ink))?
+            text.set_hint_text_color(solid(l.c.soft))?
+            // another caret would not be taken, once Android has drawn one
+            android.graphics.drawable.GradientDrawable.from_raw(text.get_text_cursor_drawable()?.as_raw()).set_color(solid(l.c.ink))?
+        }
+        .Button { kind } => {
+            let under = android.graphics.drawable.StateListDrawable.new()?
+            under.add_state(when(-android.R_attr.state_enabled()?)?, l.capsule(l.c.button(kind, .Off), 1.0)?)?
+            l.add_pressed(under, l.c.button(kind, .Pressed))?
+            under.add_state(when(0)?, l.capsule(l.c.button(kind, .Rest), 1.0)?)?
+            v.set_background(under.as_drawable())?
+            l.enable(v, kind, v.is_enabled()?)?
+        }
+        .Switch => {
+            text.set_text_color(solid(l.c.ink))?
+            let under = android.graphics.drawable.StateListDrawable.new()?
+            l.add_pressed(under, l.c.button(.Quiet, .Pressed))?
+            v.set_background(under.as_drawable())?
+            let track = android.graphics.drawable.StateListDrawable.new()?
+            track.add_state(when(android.R_attr.state_checked()?)?, l.track(true)?)?
+            track.add_state(when(0)?, l.track(false)?)?
+            android.widget.Switch.from_raw(v.as_raw()).set_track_drawable(track.as_drawable())?
+            // a switch does not tell a new track whether it is on
+            v.refresh_drawable_state()?
+        }
+    }
+}
+
+pub fn Look.enable(l: Look, v: android.view_.View, kind: ptt.look.Kind, on: bool) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+    v.set_enabled(on)?
+    android.widget.TextView.from_raw(v.as_raw()).set_text_color(solid(l.c.button(kind, if on { .Rest } else { .Off }).words))?
+}
+
+fn Look.add_pressed(l: Look, under: android.graphics.drawable.StateListDrawable, drawn: ptt.look.Drawn) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+    for state in [android.R_attr.state_pressed()?, android.R_attr.state_hovered()?] { under.add_state(when(state)?, l.capsule(drawn, 1.0)?)? }
+}
+
+/// A list of states as Android takes it: this one alone, or with a minus that it does not hold; 0: whatever holds.
+fn when(state: i32) -> ns.android.runtime.JavaObject needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+    let states = java.lang.reflect.Array.new_instance(java.lang.Integer.TYPE()?, if state == 0 { 0i32 } else { 1i32 })?
+    if state != 0 { java.lang.reflect.Array.set_int(states, 0, state)? }
+    states
+}
+
+fn Look.round(l: Look, fill: Option<u32>, edge: Option<u32>, line: f32) -> android.graphics.drawable.GradientDrawable needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+    let g = android.graphics.drawable.GradientDrawable.new()?
+    // no rounder than half a circle, however much is asked for
+    g.set_corner_radius(1000.0 * l.density)?
+    if fill is .Some(rgb) { g.set_color(solid(rgb))? }
+    if edge is .Some(rgb) { g.set_stroke(l.px(line), solid(rgb))? }
+    g
+}
+
+fn Look.capsule(l: Look, d: ptt.look.Drawn, line: f32) -> android.graphics.drawable.Drawable needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+    l.round(d.fill, d.edge, line)?.as_drawable()
+}
+
+// Of a switch, in dp.
+const TRACK_WIDE: f32 = 40.0
+const TRACK_TALL: f32 = 24.0
+const KNOB: f32 = 14.0
+
+/// The track with the knob in it. Android's own knob slides, and nothing moves here.
+fn Look.track(l: Look, on: bool) -> android.graphics.drawable.Drawable needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+    let d = l.c.track(on)
+    let track = l.round(d.fill, d.edge, 1.5)?
+    track.set_size(l.px(TRACK_WIDE), l.px(TRACK_TALL))?
+    let both = java.lang.reflect.Array.new_instance(java.lang.Class.for_name("android.graphics.drawable.Drawable")?, 2i32)?
+    java.lang.reflect.Array.set(both, 0, track.as_object())?
+    java.lang.reflect.Array.set(both, 1, l.round(.Some(d.words), .None, 0.0)?.as_object())?
+    let out = android.graphics.drawable.LayerDrawable.new(both)?
+    let near = l.px((TRACK_TALL - KNOB) / 2.0)
+    let far = l.px(TRACK_WIDE - (TRACK_TALL - KNOB) / 2.0 - KNOB)
+    out.set_layer_inset(1, if on { far } else { near }, near, if on { near } else { far }, near)?
+    out.as_drawable()
+}
+
+// ---- how views share the room
+
+/// Two views on one line, the second at its end. Where they do not fit there, the second goes under the first.
+@java.extend("android.view.ViewGroup")
+@java.override(on_measure: "never", on_layout: "never")
+pub struct Pair {
+    /// Between the two, in pixels.
+    pub gap: i32
+    /// A name and its value: they stand on one line of writing, and a value under its name starts where that does.
+    pub words: bool
+    pub beside: bool
+}
+
+const GONE: i32 = 8
+
+fn exactly(size: i32) -> i32 needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+    android.view_.View_MeasureSpec.make_measure_spec(size, android.view_.View_MeasureSpec.EXACTLY()?)?
+}
+
+/// As wide as it likes, and no wider than `room`.
+fn measure(v: android.view_.View, room: i32) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+    if v.get_visibility()? == GONE { return v.measure(exactly(0)?, exactly(0)?)? }
+    v.measure(0, 0)?
+    if v.get_measured_width()? > room { v.measure(android.view_.View_MeasureSpec.make_measure_spec(room, android.view_.View_MeasureSpec.AT_MOST()?)?, 0)? }
+}
+
+/// Where the two start below the top of their line.
+fn Pair.drops(p: Pair, a: android.view_.View, b: android.view_.View) -> (i32, i32) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+    let (x, y) = if p.words { (a.get_baseline()?, b.get_baseline()?) } else { (a.get_measured_height()? / 2, b.get_measured_height()? / 2) }
+    let deep = std.num.max(x, y)
+    (deep - x, deep - y)
+}
+
+pub fn Pair.on_measure(mut p: Pair, this: android.view_.ViewGroup, wide: i32, tall: i32) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+    let _ = tall
+    let mode = android.view_.View_MeasureSpec.get_mode(wide)?
+    let room = if mode == android.view_.View_MeasureSpec.UNSPECIFIED()? { 1 << 24 } else { android.view_.View_MeasureSpec.get_size(wide)? }
+    let (a, b) = (this.get_child_at(0)?, this.get_child_at(1)?)
+    for v in [a, b] { measure(v, room)? }
+    let (aw, bw) = (a.get_measured_width()?, b.get_measured_width()?)
+    let (ah, bh) = (a.get_measured_height()?, b.get_measured_height()?)
+    p.beside = aw + p.gap + bw <= room
+    let high = if p.beside {
+        let (x, y) = p.drops(a, b)?
+        std.num.max(x + ah, y + bh)
+    } else { ah + bh }
+    let w = if mode == android.view_.View_MeasureSpec.EXACTLY()? { room } else if p.beside { aw + p.gap + bw } else { std.num.max(aw, bw) }
+    this.as_view().set_measured_dimension(w, high + this.as_view().get_padding_top()? + this.as_view().get_padding_bottom()?)?
+}
+
+pub fn Pair.on_layout(mut p: Pair, this: android.view_.ViewGroup, changed: bool, l: i32, t: i32, r: i32, b: i32) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+    let _ = (changed, t, b)
+    let (first, second) = (this.get_child_at(0)?, this.get_child_at(1)?)
+    let (x, y) = if p.beside { p.drops(first, second)? } else { (0i32, first.get_measured_height()?) }
+    let above = this.as_view().get_padding_top()?
+    place(first, 0, above + x)?
+    place(second, if p.beside || !p.words { r - l - second.get_measured_width()? } else { 0 }, above + y)?
+}
+
+fn place(v: android.view_.View, x: i32, y: i32) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+    v.layout(x, y, x + v.get_measured_width()?, y + v.get_measured_height()?)?
+}
+
+/// Lines in two columns when each of them fits in half the width, and else in one.
+@java.extend("android.view.ViewGroup")
+@java.override(on_measure: "never", on_layout: "never")
+pub struct Columns { pub gap: i32, pub count: i32 }
+
+pub fn Columns.on_measure(mut c: Columns, this: android.view_.ViewGroup, wide: i32, tall: i32) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+    let _ = tall
+    let room = android.view_.View_MeasureSpec.get_size(wide)?
+    let half = (room - c.gap) / 2
+    let n = this.get_child_count()?
+    c.count = 2
+    for i in 0..n {
+        let v = this.get_child_at(i)?
+        v.measure(0, 0)?
+        if v.get_measured_width()? > half { c.count = 1 }
+    }
+    for i in 0..n { this.get_child_at(i)?.measure(exactly(if c.count == 2 { half } else { room })?, 0)? }
+    let high = 0
+    for i in 0..n { if i % c.count == 0 { high += c.line(this, i)? } }
+    this.as_view().set_measured_dimension(room, high)?
+}
+
+/// How high the line is that starts with this one.
+fn Columns.line(c: Columns, this: android.view_.ViewGroup, from: i32) -> i32 needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+    let high = 0
+    for i in from..std.num.min(from + c.count, this.get_child_count()?) { high = std.num.max(high, this.get_child_at(i)?.get_measured_height()?) }
+    high
+}
+
+pub fn Columns.on_layout(mut c: Columns, this: android.view_.ViewGroup, changed: bool, l: i32, t: i32, r: i32, b: i32) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+    let _ = (changed, l, t, r, b)
+    let y = 0
+    for i in 0..this.get_child_count()? {
+        let v = this.get_child_at(i)?
+        place(v, (i % c.count) * (v.get_measured_width()? + c.gap), y)?
+        if i % c.count == c.count - 1 { y += c.line(this, i - c.count + 1)? }
+    }
+}
+
+/// The screen from top to bottom: the row at the top, what scrolls, and the bar. Where a keyboard leaves too
+/// little of it for a line to type on, the row at the top goes, and then the space around the line and in the bar.
+@java.extend("android.widget.LinearLayout")
+@java.override(on_measure: "never")
+pub struct Page {
+    /// How high a line to type on is, in pixels.
+    pub line: i32
+    pub density: f32
+}
+
+/// Above and below the line to type on, in dp.
+const AROUND_LINE: f32 = 14.0
+/// Above and below the button in the bar, in dp.
+const ABOVE_BUTTON: f32 = 10.0
+const BELOW_BUTTON: f32 = 14.0
+/// Above and below the words of the filled button, in dp, where they take more than one line.
+const IN_BUTTON: f32 = 6.0
+
+pub fn Page.on_measure(mut p: Page, this: android.widget.LinearLayout, wide: i32, tall: i32) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+    let all = this.as_view_group()
+    let (top, bar) = (all.get_child_at(0)?, all.get_child_at(2)?)
+    let (field, open) = (this.as_view().find_view_by_id(ENTRY)?, this.as_view().find_view_by_id(OPEN)?)
+    let room = android.view_.View_MeasureSpec.get_size(tall)?
+    let across = exactly(android.view_.View_MeasureSpec.get_size(wide)?)?
+    // also while it is gone, to know whether there is room for it again
+    top.measure(across, 0)?
+    let (needs, space) = (p.line.to_f32(), 2.0 * AROUND_LINE * p.density)
+    if bar.get_visibility()? != GONE {
+        bar.measure(across, 0)?
+        // not the button's own height, as that is without the space it may have lost already
+        let button = android.widget.TextView.from_raw(open.as_raw())
+        let (least, words) = (button.get_min_height()?.to_f32(), button.get_layout()?.get_height()?.to_f32())
+        let high = std.num.max(least, words)
+        needs += high
+        space += (ABOVE_BUTTON + BELOW_BUTTON) * p.density + std.num.max(least, words + 2.0 * IN_BUTTON * p.density) - high
+    }
+    let left = room.to_f32() - needs
+    top.set_visibility(if left < space + top.get_measured_height()?.to_f32() { GONE } else { 0 })?
+    let dp = p.density * std.num.max(0.0, std.num.min(1.0, left / space))
+    field.set_padding(0, (dp * AROUND_LINE).to_i32(), 0, (dp * AROUND_LINE).to_i32())?
+    open.set_padding(open.get_padding_left()?, (dp * IN_BUTTON).to_i32(), open.get_padding_right()?, (dp * IN_BUTTON).to_i32())?
+    android.view_.View.from_raw(open.get_parent()?.as_raw()).set_padding(0, (dp * ABOVE_BUTTON).to_i32(), 0, (dp * BELOW_BUTTON).to_i32())?
+    Page.super_on_measure(this, wide, tall)?
+}
