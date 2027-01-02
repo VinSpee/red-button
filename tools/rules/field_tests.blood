@@ -1,7 +1,8 @@
 //! Streaming mode's promises, checked by running its real code through every order of events up to the
 //! bounds in the tests: the field holds the newest words, those of two presses in order, only
 //! characters typed during the press are ever removed, the app leaves none of its words selected, as the
-//! next key would type over them, and words that wait when a field closes or starts again are not lost.
+//! next key would type over them, words that wait when a field closes or starts again are not lost, and no
+//! word waits while the field could take it.
 //!
 //! The field here behaves as Android's own text field does. Calls reach it, and its reports of the
 //! cursor come back, each in order but at any time. A change of the text is reported at once; a mere
@@ -13,7 +14,9 @@
 //!
 //! Not covered, as Android has no call that does two things at once and the app does not read the field:
 //! - what the person does between the two calls of an edit, which puts the cursor at a place and then
-//!   types there: text selected in that instant is typed over, and a key may be taken for the app's;
+//!   types there: text selected in that instant is typed over, and a key may be taken for the app's.
+//!   Words of ours that are selected just before both are typed over too, when the field has taken its
+//!   text out at the same time and the place is behind its end;
 //! - text that the person selects after the app's own words were, and before these are removed;
 //! - a character that the person deletes in a field that reports once per frame, in the very frame in
 //!   which the app selects its words: the selection is then one place off.
@@ -72,8 +75,13 @@ struct World {
     /// How many final words are to be there whatever becomes of the field.
     owed: u64
     moves: u64
+    /// How often the field may still take its text out, and how many of our words it or the person took out.
+    takes: u64
+    taken: u64
     /// The words that wait until the app is not busy.
     heard: Vec<Heard>
+    /// The last draft of the press that is held.
+    newest: str
     /// The press that is held or was last; all its words, and those of the press before.
     press: u64
     held: bool
@@ -115,6 +123,9 @@ enum Act {
     Restart
     Close
     Open
+    /// The field takes its text out, as an app does that speaks or sends it while the person talks. It
+    /// may leave the last word, with the cursor behind it.
+    Take { all: bool }
     Key
     Delete
     Tap { at: i64 }
@@ -123,7 +134,7 @@ enum Act {
 
 /// How often each thing may happen.
 @derive(Copy)
-struct Bounds { presses: u64, drafts: u64, hands: u64, moves: u64, frames: bool, cut: bool }
+struct Bounds { presses: u64, drafts: u64, hands: u64, moves: u64, takes: u64 = 0, frames: bool, cut: bool }
 
 fn first<T>(mut all: Vec<T>) -> Option<T> { try { .Some(all.remove(0)?) } catch { _ => .None } }
 
@@ -135,9 +146,16 @@ fn World.put(mut w: World, text: str, frames: bool) {
     if !frames { w.draw() }
 }
 
+fn World.selected(w: World) -> str { w.field[w.at.a.to_u64()..w.at.b.to_u64()].clone() }
+
+fn World.put_by_hand(mut w: World, text: str, frames: bool) {
+    w.taken += count(w.selected())
+    w.put(text, frames)
+}
+
 /// The same by the app, which may remove only its own words.
 fn World.put_by_app(mut w: World, text: str, frames: bool) {
-    let gone = w.field[w.at.a.to_u64()..w.at.b.to_u64()]
+    let gone = w.selected()
     if gone.contains("u") || gone.contains("x") { w.removed = true }
     w.put(text, frames)
 }
@@ -181,8 +199,9 @@ fn World.edit(mut w: World, edits: Vec<ptt.stream.Edit>) {
 /// As Brain.write does it.
 fn World.write(mut w: World) {
     while !w.app.busy() {
-        let .Some(h) = first(mut w.heard) else { return }
+        let .Some(h) = first(mut w.heard) else { break }
         if !w.app.takes(h.press, !h.last, if w.heard.len() > 0 { .Some(w.heard[0].press) } else { .None }) { continue }
+        w.newest = if h.last { "" } else { h.words.clone() }
         if !h.last { if w.known > 0 { w.edit(w.app.draft(h.words)) } }
         else if w.app.begun() { w.edit(w.app.finish(h.words)) }
         else if h.words.len() > 0 {
@@ -193,6 +212,7 @@ fn World.write(mut w: World) {
             } else { w.app.lost() }
         }
     }
+    if w.newest.len() > 0 && !w.app.busy() && w.known > 0 { w.edit(w.app.draft(w.newest)) }
 }
 
 /// The field that is open now, if any, is no longer that one.
@@ -222,6 +242,13 @@ fn World.hear(mut w: World, words: str, last: bool) {
 /// Nothing is on its way.
 fn World.still(w: World) -> bool { w.calls.len() == 0 && w.reports.len() == 0 && w.at == w.told }
 
+/// How many words there are, each of one letter.
+fn count(s: str) -> u64 {
+    let n: u64 = 0
+    for i in 0..s.len() { if s.byte(i) >= 'a' && s.byte(i) <= 'd' { n += 1 } }
+    n
+}
+
 fn World.hand(mut w: World) {
     w.hands -= 1
     w.passing = true
@@ -231,12 +258,12 @@ fn World.hand(mut w: World) {
 impl verify.Model<World, Act> for Bounds {
     fn init(m: Self, mut out: Vec<World>) {
         // where reports are cut off, the person has moved on since the field started, and the app does not know
-        let at = if m.cut { cursor(2, 2) } else { cursor(1, 1) }
+        let at = if m.takes > 0 { cursor(0, 0) } else if m.cut { cursor(2, 2) } else { cursor(1, 1) }
         let app = ptt.stream.Stream.new()
         if m.cut { let _ = app.opened(.Some(cursor(1, 1)), false) } else { let _ = app.seen(at) }
         out.push(World {
-            field: "uuu", at, told: at, reports: [], calls: [], app, heard: [], starts: 1, open: 1, known: 1,
-            gone: "", aside: "", due: 0, dropped: false, slow: false, owed: 0, moves: m.moves, press: 0, held: false,
+            field: if m.takes > 0 { "" } else { "uuu" }, at, told: at, reports: [], calls: [], app, heard: [], starts: 1, open: 1, known: 1,
+            gone: "", aside: "", due: 0, dropped: false, slow: false, owed: 0, moves: m.moves, takes: m.takes, taken: 0, newest: "", press: 0, held: false,
             words: "", before: "", drafts: m.drafts, presses: m.presses, hands: m.hands, passing: false,
             correcting: false, unseen: false, chosen: at, cut: m.cut, began: cursor(1, 1), touched: false, removed: false,
         })
@@ -244,9 +271,14 @@ impl verify.Model<World, Act> for Bounds {
 
     fn actions(m: Self, w: World, mut out: Vec<Act>) {
         if w.held {
-            if w.drafts > 0 { for s in ["a", "ab", "ac", "b"] { out.push(.Hear { words: s.clone() }) } }
-            for s in ["ab ", "c ", ""] { out.push(.Release { words: s.clone() }) }
-            if m.moves > 0 { out.push(.Release { words: "ab d " }) }
+            if m.takes > 0 {
+                if w.drafts > 0 { for s in ["a", "c", "a b", "a b c"] { out.push(.Hear { words: s.clone() }) } }
+                for s in ["a b c ", "a b d "] { out.push(.Release { words: s.clone() }) }
+            } else {
+                if w.drafts > 0 { for s in ["a", "ab", "ac", "b"] { out.push(.Hear { words: s.clone() }) } }
+                for s in ["ab ", "c ", ""] { out.push(.Release { words: s.clone() }) }
+                if m.moves > 0 { out.push(.Release { words: "ab d " }) }
+            }
         } else if w.presses > 0 { out.push(.Press) }
         // three things are not covered, as said above
         let selects = w.calls.len() > 0 && w.calls[0].does is .Select { .. }
@@ -259,6 +291,10 @@ impl verify.Model<World, Act> for Bounds {
                 out.push(.Restart)
                 out.push(.Close)
             }
+        }
+        if w.takes > 0 && w.field.len() > 0 {
+            out.push(.Take { all: true })
+            if w.field.contains(" ") { out.push(.Take { all: false }) }
         }
         let within = w.calls.len() > 0 && w.calls[0].does is .Type { .. }
         if w.hands == 0 || w.passing || w.open == 0 || within { return }
@@ -310,7 +346,10 @@ impl verify.Model<World, Act> for Bounds {
                             w.put_by_app("", m.frames)
                             w.correcting = false
                         }
-                        .Type { text } => w.put_by_app(text, m.frames)
+                        .Type { text } => {
+                            w.taken += count(w.selected())
+                            w.put_by_app(text, m.frames)
+                        }
                         .TypeOver { text } => w.put(text, m.frames)
                     }
                 }
@@ -361,14 +400,24 @@ impl verify.Model<World, Act> for Bounds {
                 w.at = cursor(1, 1)
                 w.opened(false)
             }
+            .Take { all } => {
+                w.takes -= 1
+                w.touched = true
+                let words = w.field.split(" ")
+                let rest = if all { "" } else { words[words.len() - 1].clone() }
+                w.taken += count(w.field) - count(rest)
+                w.at = cursor(rest.len().to_i64(), rest.len().to_i64())
+                w.field = rest
+                w.draw()
+            }
             .Key => {
                 w.hand()
-                w.put("x", m.frames)
+                w.put_by_hand("x", m.frames)
             }
             .Delete => {
                 w.hand()
                 if w.at.a == w.at.b && w.at.a > 0 { w.at = cursor(w.at.a - 1, w.at.a) }
-                w.put("", m.frames)
+                w.put_by_hand("", m.frames)
                 w.unseen = w.at != w.told
             }
             .Tap { at } => {
@@ -392,7 +441,7 @@ impl verify.Model<World, Act> for Bounds {
             broken.push(verify.FailureId.invariant("words wait and nothing will come", .Custom("state")))
         }
         let all = "${w.gone}${w.field}${w.aside}"
-        if quiet && !w.dropped && w.hands == m.hands && m.moves > 0 {
+        if quiet && !w.dropped && w.hands == m.hands && m.moves > 0 && m.takes == 0 {
             if all.split("d").len() - 1 != w.owed { broken.push(verify.FailureId.invariant("final words are lost", .Custom("state"))) }
             for s in ["ad", "bd", "cd"] {
                 if all.contains(s) && !w.slow { broken.push(verify.FailureId.invariant("words run together", .Custom("state"))) }
@@ -401,7 +450,11 @@ impl verify.Model<World, Act> for Bounds {
         if quiet && w.at.a < w.at.b && w.at != w.chosen {
             broken.push(verify.FailureId.invariant("the app left its words selected", .Custom("state")))
         }
-        let all_right = if m.cut { "uu${w.before}${w.words}u" } else { "u${w.before}${w.words}uu" }
+        let ready = !w.held || w.app.reports is .Coming && w.at.a == w.at.b
+        if quiet && m.takes > 0 && !w.dropped && !w.slow && w.open > 0 && ready && w.taken + count(all) < count(w.words) {
+            broken.push(verify.FailureId.invariant("words wait though the field could take them", .Custom("state")))
+        }
+        let all_right = if m.takes > 0 { "${w.before}${w.words}" } else if m.cut { "uu${w.before}${w.words}u" } else { "u${w.before}${w.words}uu" }
         if quiet && !w.touched && w.field != all_right {
             broken.push(verify.FailureId.invariant("the newest words are not in the field", .Custom("state")))
         }
@@ -437,6 +490,16 @@ test "the field starts again or closes, and the person does one thing" { holds(B
 test "the field's reports were cut off: two presses, two drafts" { holds(Bounds { presses: 2, drafts: 2, hands: 0, moves: 0, frames: false, cut: true }) }
 
 test "the field's reports were cut off: one press, two drafts, and the person does one thing" { holds(Bounds { presses: 1, drafts: 2, hands: 1, moves: 0, frames: false, cut: true }) }
+
+test "the field takes its text out twice: one press, two drafts" { holds(Bounds { presses: 1, drafts: 2, hands: 0, moves: 0, takes: 2, frames: false, cut: false }) }
+
+test "the field takes its text out: one press, three drafts" { holds(Bounds { presses: 1, drafts: 3, hands: 0, moves: 0, takes: 1, frames: false, cut: false }) }
+
+test "the field takes its text out, and the person does one thing: one press, two drafts" { holds(Bounds { presses: 1, drafts: 2, hands: 1, moves: 0, takes: 1, frames: false, cut: false }) }
+
+test "the field takes its text out, and starts again, closes or gives way to another: one press, two drafts" { holds(Bounds { presses: 1, drafts: 2, hands: 0, moves: 1, takes: 1, frames: false, cut: false }) }
+
+test "a field that reports once per frame takes its text out: one press, two drafts" { holds(Bounds { presses: 1, drafts: 2, hands: 0, moves: 0, takes: 1, frames: true, cut: false }) }
 
 // ---- the same in any script: Android counts an emoji as two
 
