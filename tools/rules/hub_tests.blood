@@ -1,0 +1,43 @@
+//! When the screen goes off, the recording thread ends the press that is held. The main thread may be ending
+//! it too at that moment, or beginning the next one.
+namespace ptt.hub_tests
+
+/// Press `id` is held; `up`: its key came up again, and its tail is still being recorded.
+fn pressing(id: u64, up: bool) -> i64 {
+    let hub = ptt.make_hub()
+    ptt.with_hub(hub) { h =>
+        h.press.store(id, ptt.NOW)
+        h.target.store(id, ptt.NOW)
+        h.released.store(if up { id } else { id - 1 }, ptt.NOW)
+    }
+    hub
+}
+
+fn recording(hub: i64) -> u64 {
+    let id: u64 = 0
+    ptt.with_hub(hub) { h => id = h.target.load(ptt.NOW) }
+    id
+}
+
+/// The last press is over, so that another can begin.
+fn over(hub: i64) -> bool {
+    let done = false
+    ptt.with_hub(hub) { h => done = h.released.load(ptt.NOW) == h.press.load(ptt.NOW) }
+    done
+}
+
+test "a press that is cut records nothing more, not even its tail, and the next one can begin" {
+    for up in [false, true] {
+        let hub = pressing(7, up)
+        ptt.with_hub(hub) { h => h.cut(7) }
+        assert recording(hub) == 0
+        assert over(hub)
+    }
+}
+
+test "a cut that comes late leaves the next press alone" {
+    let hub = pressing(8, false)
+    ptt.with_hub(hub) { h => h.cut(7) }
+    assert recording(hub) == 8
+    assert !over(hub)
+}
