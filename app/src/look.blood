@@ -1,0 +1,73 @@
+//! The colors of the app's screen and what each control takes from them, as numbers 0xRRGGBB. Android's
+//! own views are drawn with these in parts.blood.
+namespace ptt.look
+
+@derive(Copy, Eq, Show)
+pub enum Shade { Light, Dark, Black }
+
+pub fn shades() -> [Shade; 3] { [.Light, .Dark, .Black] }
+
+@derive(Copy, Eq, Show)
+pub struct Colors {
+    pub page: u32
+    pub ink: u32
+    pub soft: u32
+    /// Around what can be pressed.
+    pub edge: u32
+    /// A line that only parts one thing from another, or is around what cannot be pressed now.
+    pub rule: u32
+    /// Behind what is pressed. Soft words are too weak on it.
+    pub mark: u32
+    pub red: u32
+}
+
+pub fn colors(shade: Shade) -> Colors {
+    match shade {
+        .Light => Colors { page: 0xF7F6F2, ink: 0x171715, soft: 0x55534D, edge: 0x656562, rule: 0xD9D6CD, mark: 0xE9E6DD, red: 0xA3261B }
+        .Dark => Colors { page: 0x141413, ink: 0xF1F0EC, soft: 0xB3B1AA, edge: 0xA4A3A0, rule: 0x32312E, mark: 0x22211F, red: 0xFF8E84 }
+        .Black => Colors { page: 0x000000, ink: 0xF1F0EC, soft: 0xB3B1AA, edge: 0x9D9C99, rule: 0x32312E, mark: 0x1A1A19, red: 0xFF8E84 }
+    }
+}
+
+@derive(Copy, Eq, Show)
+pub enum Tone { Ink, Soft, Red }
+
+pub fn Colors.words(c: Colors, tone: Tone) -> u32 {
+    match tone { .Ink => c.ink, .Soft => c.soft, .Red => c.red }
+}
+
+/// Main is the one filled button. Quiet has no edge.
+@derive(Copy, Eq, Show)
+pub enum Kind { Main, Plain, Quiet }
+
+@derive(Copy, Eq, Show)
+pub enum State { Rest, Pressed, Off }
+
+/// What one control is drawn with; .None: nothing is drawn, and the page shows.
+@derive(Copy, Eq, Show)
+pub struct Drawn { pub words: u32, pub fill: Option<u32>, pub edge: Option<u32> }
+
+pub fn Colors.button(c: Colors, kind: Kind, state: State) -> Drawn {
+    if state is .Off { return Drawn { words: c.soft, fill: .None, edge: if kind is .Quiet { .None } else { .Some(c.rule) } } }
+    let pressed = state is .Pressed
+    match kind {
+        .Main => Drawn { words: c.page, fill: .Some(if pressed { mix(c.ink, c.page, 86) } else { c.ink }), edge: .None }
+        .Plain => Drawn { words: c.ink, fill: if pressed { .Some(c.mark) } else { .None }, edge: .Some(c.edge) }
+        .Quiet => Drawn { words: c.ink, fill: if pressed { .Some(c.mark) } else { .None }, edge: .None }
+    }
+}
+
+/// The track of a switch; its `words` are the knob's color.
+pub fn Colors.track(c: Colors, on: bool) -> Drawn {
+    if on { Drawn { words: c.page, fill: .Some(c.ink), edge: .Some(c.ink) } } else { Drawn { words: c.edge, fill: .None, edge: .Some(c.edge) } }
+}
+
+/// `percent` of `over` mixed into `under`.
+fn mix(over: u32, under: u32, percent: u32) -> u32 {
+    let out: u32 = 0
+    for shift in [16u32, 8u32, 0u32] {
+        let (a, b) = ((over >> shift) & 0xFF, (under >> shift) & 0xFF)
+        out |= ((a * percent + b * (100 - percent) + 50) / 100) << shift
+    }
+    out
+}

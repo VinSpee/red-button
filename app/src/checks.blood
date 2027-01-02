@@ -1,0 +1,61 @@
+//! What the app's screen says about whether all is well.
+namespace ptt.checks
+
+@derive(Copy, Eq, Show)
+pub struct Checks {
+    /// Red Button is on under Android's accessibility settings.
+    pub on: bool
+    pub microphone: bool
+    /// The app may change the phone's keyboard.
+    pub switching: bool
+    /// The speech model is loaded.
+    pub ready: bool
+    /// This phone lets the app hear only while its own keyboard is the one in use.
+    pub needs_switch: bool
+}
+
+@derive(Eq, Show)
+pub struct Said { pub words: str, pub tone: ptt.look.Tone }
+
+pub fn said(words: str, tone: ptt.look.Tone) -> Said { Said { words: words.clone(), tone } }
+
+/// The first trouble, or that there is none.
+pub fn Checks.line(c: Checks) -> Said {
+    if !c.on { return said("Red Button is off. Turn it on under Accessibility settings.", .Red) }
+    if !c.microphone { return said("The microphone is not allowed. Run the setup script.", .Red) }
+    if !c.switching { return said("Keyboard switching is not allowed. Run the setup script.", .Red) }
+    if !c.ready { return said("Loading the speech model.", .Soft) }
+    if c.needs_switch { return said("The microphone needs the keyboard switch, which is slower.", .Soft) }
+    said("Red Button is on and ready.", .Soft)
+}
+
+fn allowed(yes: bool, more: str) -> Said { if yes { said("Allowed$more", .Soft) } else { said("Not allowed. Run the setup script.", .Red) } }
+
+@derive(Eq, Show)
+pub struct Row { pub name: str, pub value: Said }
+
+pub fn row(name: str, move value: Said) -> Row { Row { name: name.clone(), value } }
+
+/// `last` is what is kept about the last press; "": there was none.
+pub fn Checks.rows(c: Checks, last: str) -> Vec<Row> {
+    [
+        row("Red Button", if c.on { said("On", .Soft) } else { said("Off", .Red) }),
+        row("Speech model", said(if c.ready { "Ready, offline (TinyASR)" } else if c.on { "Loading" } else { "Not loaded" }, .Soft)),
+        row("Microphone", allowed(c.microphone, if c.needs_switch { ". Needs the keyboard switch." } else { "" })),
+        row("Keyboard switching", allowed(c.switching, "")),
+        row("Last press", said(if last.is_empty() { "Nothing yet" } else { capital(last) }, .Soft)),
+    ]
+}
+
+/// What streaming mode means for the words, on or off.
+pub fn Checks.streaming(c: Checks, on: bool) -> str {
+    if !on { "Off. Words appear when you let go." }
+    else if c.needs_switch { "On, but words appear when you let go. The microphone needs the keyboard switch." }
+    else { "On. Words appear while you hold the key." }
+}
+
+/// With a capital at the start, where that is a letter of English.
+pub fn capital(words: str) -> str {
+    if words.is_empty() || !words.is_char_boundary(1) { return words.clone() }
+    "${std.text.upper(words[..1])}${words[1..]}"
+}

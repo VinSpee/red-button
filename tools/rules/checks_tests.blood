@@ -1,0 +1,72 @@
+//! The line under the field on the app's screen names the first trouble there is, for every combination
+//! of the five checks, run on the app's real code (app/src/checks.blood).
+namespace ptt.checks.tests
+
+/// In the order in which they are named, each with whether it holds.
+fn troubles(c: ptt.checks.Checks) -> [(bool, str, ptt.look.Tone); 6] {
+    [
+        (!c.on, "Red Button is off. Turn it on under Accessibility settings.", .Red),
+        (!c.microphone, "The microphone is not allowed. Run the setup script.", .Red),
+        (!c.switching, "Keyboard switching is not allowed. Run the setup script.", .Red),
+        (!c.ready, "Loading the speech model.", .Soft),
+        (c.needs_switch, "The microphone needs the keyboard switch, which is slower.", .Soft),
+        (true, "Red Button is on and ready.", .Soft),
+    ]
+}
+
+fn combinations() -> Vec<ptt.checks.Checks> {
+    let out = Vec.new<ptt.checks.Checks>()
+    for on in [false, true] { for microphone in [false, true] { for switching in [false, true] { for ready in [false, true] { for needs_switch in [false, true] {
+        out.push(ptt.checks.Checks { on, microphone, switching, ready, needs_switch })
+    } } } } }
+    out
+}
+
+test "the line names the first trouble for every combination of the checks" {
+    let wrong: Vec<str> = []
+    let all = combinations()
+    for c in all {
+        for (holds, words, tone) in troubles(c) {
+            if !holds { continue }
+            let line = c.line()
+            if line.words != words || line.tone != tone { wrong.push("$c: $line") }
+            break
+        }
+    }
+    assert wrong == []
+    assert all.len() == 32
+}
+
+test "the line is red exactly when one of the checks below it is" {
+    let wrong: Vec<str> = []
+    for c in combinations() {
+        let red = false
+        for r in c.rows("") { if r.value.tone == .Red { red = true } }
+        if (c.line().tone == .Red) != red { wrong.push("$c") }
+    }
+    assert wrong == []
+}
+
+/// Each check as it is read on the screen.
+fn read(rows: Vec<ptt.checks.Row>) -> Vec<str> { ["${r.name}: ${r.value.words}" for r in rows] }
+
+test "the checks say what is, with a capital at the start" {
+    let well = ptt.checks.Checks { on: true, microphone: true, switching: true, ready: true, needs_switch: false }
+    assert read(well.rows("mic live 151 ms after press, words 18 ms after release")) == [
+        "Red Button: On", "Speech model: Ready, offline (TinyASR)", "Microphone: Allowed", "Keyboard switching: Allowed",
+        "Last press: Mic live 151 ms after press, words 18 ms after release",
+    ]
+    let off = ptt.checks.Checks { on: false, microphone: true, switching: false, ready: false, needs_switch: true }
+    assert read(off.rows("")) == [
+        "Red Button: Off", "Speech model: Not loaded", "Microphone: Allowed. Needs the keyboard switch.",
+        "Keyboard switching: Not allowed. Run the setup script.", "Last press: Nothing yet",
+    ]
+}
+
+test "streaming is not promised where the microphone needs the keyboard switch" {
+    let well = ptt.checks.Checks { on: true, microphone: true, switching: true, ready: true, needs_switch: false }
+    assert well.streaming(true) == "On. Words appear while you hold the key."
+    assert well.streaming(false) == "Off. Words appear when you let go."
+    let slow = ptt.checks.Checks { needs_switch: true, ..well }
+    assert slow.streaming(true) == "On, but words appear when you let go. The microphone needs the keyboard switch."
+}
