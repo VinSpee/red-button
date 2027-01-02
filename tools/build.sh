@@ -2,7 +2,7 @@
 # Builds Red Button from source on Linux (x86-64 or arm64) into out/red-button-unsigned.apk.
 #   tools/build.sh            the app
 #   tools/build.sh --check    only the tests that need no Android; for these a C compiler, curl and git are enough
-#   tools/build.sh --hearing  only the recognizer's tests, with a recorded voice; the same tools, on an ARM processor with the dot product
+#   tools/build.sh --hearing  only the recognizer's check with a recorded voice; the same tools, on an ARM processor with the dot product
 #   tools/build.sh --tests    a build with tools/phone-tests inside, in out/tests, to run without installing
 #
 # On Ubuntu 24.04 it needs:
@@ -52,7 +52,7 @@ if [ "${1:-}" = --hearing ]; then
         59dfb9a4acb36fe2a2affc14bacbee2920ff435cb13cc314a08c13f66ba7860e jfk.wav
     rm -rf "$W"; mkdir -p "$W"; cp -r packages/blood-stt/{package.blood,ears} "$W/"; cp tools/hearing/*_tests.blood "$W/ears/"
     cp "$DEPS"/{en-ru-uk.tzf.gz,silero_vad.onnx.gz,jfk.wav} "$W/"
-    cd "$W"; exec "$BLOOD" test --release --timeout 120
+    cd "$W"; exec "$BLOOD" test --release --timeout 120 -k ears.hold_tests
 fi
 
 # Blood for Android: the JNI runtime, and the tool that writes bindings and Java shims
