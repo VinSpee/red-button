@@ -2,11 +2,30 @@
 namespace ptt
 
 const REFRESH: i32 = 1
-/// #a81d16, as Android counts colors.
-const RED_INK: i32 = -5759722
+
+// The views that are found again, by the numbers Android knows them by. It also keeps what was typed and how
+// far the page was scrolled by these, so they stay the same.
+const ENTRY: i32 = 1
+const SCROLL: i32 = 2
+const LINE: i32 = 3
+const BLACK: i32 = 4
+const TALK: i32 = 5
+const DOES: i32 = 6
+const SET: i32 = 7
+const USE_RED: i32 = 8
+const STREAMING: i32 = 9
+const STREAMS: i32 = 10
+const STREAMS_APART: i32 = 11
+const STYLES: i32 = 12
+const STYLES_APART: i32 = 13
+const CHECKS: i32 = 14
+const BAR: i32 = 15
+const OPEN: i32 = 16
+/// From here on those that only change with the look.
+const OTHERS: i32 = 100
 
 @java.extend("android.app.Activity")
-@java.override(on_create: "before", on_resume: "before", on_pause: "before")
+@java.override(on_create: "before", on_resume: "before", on_pause: "before", dispatch_key_event: "never")
 pub struct MainActivity { pub handler: u64 }
 
 pub fn MainActivity.default() -> MainActivity { MainActivity { handler: 0 } }
@@ -16,14 +35,24 @@ pub fn MainActivity.default() -> MainActivity { MainActivity { handler: 0 } }
 @java.override(handle_message)
 pub struct Refresher {
     pub activity: ns.android.runtime.WeakRef
-    pub talk: ns.android.runtime.GlobalRef
-    pub does: ns.android.runtime.GlobalRef
-    pub set: ns.android.runtime.GlobalRef
-    pub red: ns.android.runtime.GlobalRef
-    pub streaming: ns.android.runtime.GlobalRef
-    pub apart: ns.android.runtime.GlobalRef
-    pub status: ns.android.runtime.GlobalRef
-    pub handler: u64
+    pub regular: ns.android.runtime.GlobalRef
+    pub bold: ns.android.runtime.GlobalRef
+    /// Every view that the look colors.
+    pub parts: Vec<(i32, Part)>
+    /// The look the screen has, and the lines of each list in it.
+    pub shade: Option<ptt.look.Shade>
+    pub shown: Vec<(i32, Vec<ptt.checks.Row>)>
+}
+
+/// The switch for the black look.
+@java.extend("android.widget.CompoundButton.OnCheckedChangeListener")
+@java.override(on_checked_changed)
+pub struct Black { pub screen: u64 }
+
+pub fn Black.on_checked_changed(mut s: Black, this: android.widget.CompoundButton_OnCheckedChangeListener, b: android.widget.CompoundButton, on: bool) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+    let _ = this
+    prefs(b.get_context()?)?.edit()?.put_boolean("black", on)?.apply()?
+    let _ = android.os.Handler.from_raw(s.screen).send_empty_message(REFRESH)?
 }
 
 /// The switch for streaming mode, in all apps.
@@ -63,84 +92,214 @@ pub fn TalkKey.on_click(mut t: TalkKey, this: android.view_.View_OnClickListener
 @java.override(on_click)
 pub struct Settings {}
 
-@java.extend("android.view.View.OnApplyWindowInsetsListener")
-@java.override(on_apply_window_insets)
-pub struct Insets { pub pad: i32 }
-
-pub fn Insets.on_apply_window_insets(mut s: Insets, this: android.view_.View_OnApplyWindowInsetsListener, v: android.view_.View, i: android.view_.WindowInsets) -> android.view_.WindowInsets needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
-    let _ = this
-    v.set_padding(s.pad, s.pad + i.get_system_window_inset_top()?, s.pad, s.pad + i.get_system_window_inset_bottom()?)?
-    i
-}
-
 pub fn Settings.on_click(mut s: Settings, this: android.view_.View_OnClickListener, v: android.view_.View) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
     let _ = this
     v.get_context()?.start_activity(android.content.Intent.new_string("android.settings.ACCESSIBILITY_SETTINGS")?)?
 }
 
-fn button(c: android.content.Context, label: str) -> android.widget.Button needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
-    let b = android.widget.Button.new(c)?
-    b.set_text(label)?
+/// The black look wins over the phone's own.
+fn shade_of(c: android.content.Context) -> ptt.look.Shade needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+    if prefs(c)?.get_boolean("black", false)? { return .Black }
+    let night = c.get_resources()?.get_configuration()?.field_uiMode()? & android.content.res.Configuration.UI_MODE_NIGHT_MASK()?
+    if night == android.content.res.Configuration.UI_MODE_NIGHT_YES()? { .Dark } else { .Light }
+}
+
+/// Makes the views of the screen. Their colors come with the first refresh.
+struct Maker { c: android.content.Context, look: Look, parts: Vec<(i32, Part)> }
+
+fn Maker.part(mut m: Maker, v: android.view_.View, id: i32, part: Part) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+    v.set_id(id)?
+    m.parts.push((id, part))
+}
+
+fn Maker.other(m: Maker) -> i32 { OTHERS + m.parts.len().to_i32() }
+
+fn Maker.text(mut m: Maker, v: android.widget.TextView, id: i32, part: Part, words: str) -> android.view_.View needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+    m.part(v.as_view(), id, part)?
+    m.look.shape(v, part)?
+    v.set_text(words)?
+    v.as_view()
+}
+
+fn Maker.words(mut m: Maker, id: i32, part: Part, words: str) -> android.view_.View needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+    m.text(android.widget.TextView.new(m.c)?, id, part, words)?
+}
+
+fn Maker.note(mut m: Maker, words: str) -> android.view_.View needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } { m.words(m.other(), .Note, words)? }
+
+fn Maker.heading(mut m: Maker, words: str) -> android.view_.View needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+    let v = m.words(m.other(), .Heading, words)?
+    v.set_accessibility_heading(true)?
+    v
+}
+
+fn Maker.button(mut m: Maker, id: i32, kind: ptt.look.Kind, words: str) -> android.view_.View needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+    let b = android.widget.Button.new(m.c)?
     b.set_all_caps(false)?
-    b
+    b.as_view().set_state_list_animator(android.animation.StateListAnimator.from_raw(0))?
+    let (side, high): (f32, f32) = match kind { .Main => (20.0, 56.0), .Plain => (12.0, 48.0), .Quiet => (QUIET_SIDE, 48.0) }
+    m.room(b.as_text_view(), side, high)?
+    m.text(b.as_text_view(), id, .Button { kind }, words)?
+}
+
+fn Maker.room(m: Maker, v: android.widget.TextView, side: f32, high: f32) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+    v.as_view().set_padding(m.look.px(side), 0, m.look.px(side), 0)?
+    v.set_min_width(0)?
+    v.as_view().set_minimum_width(0)?
+    v.set_min_height(m.look.px(high))?
+}
+
+fn Maker.switch(mut m: Maker, id: i32, words: str) -> android.view_.View needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+    let w = android.widget.Switch.new(m.c)?
+    // what Android kept from before would be taken for a press, and undo what was said since
+    w.as_view().set_save_enabled(false)?
+    w.set_show_text(false)?
+    w.set_split_track(false)?
+    // takes the knob's room, as the knob that is seen is drawn with the track
+    let knob = android.graphics.drawable.GradientDrawable.new()?
+    knob.set_size(m.look.px(TRACK_WIDE / 2.0), m.look.px(TRACK_TALL))?
+    w.set_thumb_drawable(knob.as_drawable())?
+    w.set_switch_min_width(m.look.px(TRACK_WIDE))?
+    w.set_switch_padding(m.look.px(QUIET_SIDE))?
+    m.room(w.as_text_view(), QUIET_SIDE, 48.0)?
+    m.text(w.as_text_view(), id, .Switch, words)?
+}
+
+/// Two views that share a line, `gap` dp apart.
+fn Maker.pair(m: Maker, gap: f32, a: android.view_.View, b: android.view_.View) -> android.view_.View needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+    let p = Pair { gap: m.look.px(gap), words: false, beside: true }.into_java_context(m.c)?
+    p.add_view(a)?
+    p.add_view(b)?
+    p.as_view()
+}
+
+fn Maker.column(m: Maker) -> android.widget.LinearLayout needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+    let l = android.widget.LinearLayout.new(m.c)?
+    l.set_orientation(1)?
+    l
+}
+
+/// Space at the sides of the page, and how far what shows its background only when pressed reaches into it, in
+/// dp. The words then stand in line with the others.
+const SIDE: f32 = 16.0
+const QUIET_SIDE: f32 = 8.0
+
+/// Puts `v` under what is in `column`, `above` dp further down, as wide as the page but for `left` and `right` dp.
+fn Maker.put(m: Maker, column: android.widget.LinearLayout, v: android.view_.View, above: f32, left: f32, right: f32) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+    let p = android.widget.LinearLayout_LayoutParams.new_int_int(-1, -2)?
+    p.set_margins(m.look.px(left), m.look.px(above), m.look.px(right), 0)?
+    column.add_view_view_layout_params(v, p.as_layout_params())?
 }
 
 pub fn MainActivity.on_create(mut a: MainActivity, this: android.app.Activity, state: Option<android.os.Bundle>) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
     let _ = state
     let c = this.as_context()
-    let pad = (c.get_resources()?.get_display_metrics()?.field_density()? * 16.0).to_i32()
-    let root = android.widget.LinearLayout.new(c)?
-    root.set_orientation(1)?
-    root.set_padding(pad, pad, pad, pad)?
-    root.set_on_apply_window_insets_listener(Insets { pad }.into_java()?)?
+    let regular = android.graphics.Typeface.create_from_asset(c.get_assets()?, "fonts/iAWriterQuattroS-Regular.ttf")?
+    let bold = android.graphics.Typeface.create_from_asset(c.get_assets()?, "fonts/iAWriterQuattroS-Bold.ttf")?
+    let density = c.get_resources()?.get_display_metrics()?.field_density()?
+    let m = Maker { c, look: Look { c: ptt.look.colors(.Light), regular, bold, density }, parts: [] }
+
+    let top = m.column()?
+    let settings = m.button(m.other(), .Quiet, "Accessibility settings")?
+    let black = m.switch(BLACK, "Black look")?
+    m.put(top, m.pair(10.0, settings, black)?, 2.0, SIDE - QUIET_SIDE, SIDE - QUIET_SIDE)?
+
+    let body = m.column()?
     let field = android.widget.EditText.new(c)?
-    field.set_hint("Tap here, hold your talk key and talk")?
-    root.add_view(field.as_view())?
-    let talk = android.widget.TextView.new(c)?
-    talk.set_padding(0, pad / 2, 0, 0)?
-    talk.set_typeface(android.graphics.Typeface.create("sans-serif-medium", 0)?)?
-    root.add_view(talk.as_view())?
-    let does = android.widget.TextView.new(c)?
-    does.set_padding(0, 0, 0, pad / 2)?
-    root.add_view(does.as_view())?
-    let set = button(c, "Set the talk key")?
-    root.add_view(set.as_view())?
-    let red = button(c, "Use the red key")?
-    root.add_view(red.as_view())?
-    let streaming = android.widget.Switch.new(c)?
-    streaming.set_text("Streaming: type while I talk")?
-    streaming.set_checked(streams_everywhere(c)?)?
-    streaming.set_on_checked_change_listener(Streaming {}.into_java()?)?
-    // with less room below, the switch's round handle is cut off
-    streaming.set_padding(0, pad, 0, pad / 4)?
-    root.add_view(streaming.as_view())?
-    let apart = android.widget.TextView.new(c)?
-    apart.set_padding(0, 0, 0, pad)?
-    root.add_view(apart.as_view())?
-    let status = android.widget.TextView.new(c)?
-    root.add_view(status.as_view())?
-    let settings = button(c, "Accessibility settings (turn Red Button on there)")?
-    settings.set_on_click_listener(Settings {}.into_java()?)?
-    root.add_view(settings.as_view())?
-    // with large text it is taller than the Titan 2's square screen
+    let line = m.field(field)?
+    m.put(body, field.as_view(), 0.0, SIDE, SIDE)?
+    let said = m.words(LINE, .Note, "")?
+    said.set_accessibility_live_region(android.view_.View.ACCESSIBILITY_LIVE_REGION_POLITE()?)?
+    m.put(body, said, 0.0, SIDE, SIDE)?
+
+    let (talk, red, set) = (m.heading("Talk key")?, m.button(USE_RED, .Quiet, "Use the red key")?, m.button(SET, .Plain, "Set the talk key")?)
+    m.put(body, m.pair(10.0, talk, m.pair(2.0, red, set)?)?, 24.0, SIDE, SIDE)?
+    m.put(body, m.words(TALK, .Words { tone: .Ink }, "")?, 8.0, SIDE, SIDE)?
+    m.put(body, m.words(DOES, .Note, "")?, 6.0, SIDE, SIDE)?
+
+    let (streaming, type_while) = (m.heading("Streaming")?, m.switch(STREAMING, "Type while I talk")?)
+    m.put(body, m.pair(10.0, streaming, type_while)?, 24.0, SIDE, SIDE - QUIET_SIDE)?
+    m.put(body, m.words(STREAMS, .Words { tone: .Ink }, "")?, 8.0, SIDE, SIDE)?
+    m.put(body, m.list(STREAMS_APART)?, 6.0, SIDE, SIDE)?
+    m.put(body, m.note("To change one app, hold your talk key in it and say \"streaming mode\" or \"streaming mode off\".")?, 6.0, SIDE, SIDE)?
+
+    m.put(body, m.heading("Writing style")?, 24.0, SIDE, SIDE)?
+    m.put(body, m.words(STYLES, .Words { tone: .Ink }, "")?, 8.0, SIDE, SIDE)?
+    m.put(body, m.list(STYLES_APART)?, 6.0, SIDE, SIDE)?
+    m.put(body, m.note("To change it, hold your talk key in an app and say \"casual mode\" or \"formal mode\". Add \"everywhere\" for all apps.")?, 6.0, SIDE, SIDE)?
+
+    m.put(body, m.heading("Checks")?, 24.0, SIDE, SIDE)?
+    let checks = m.column()?
+    checks.as_view().set_id(CHECKS)?
+    m.put(body, checks.as_view(), 3.0, SIDE, SIDE)?
+    body.as_view().set_padding(0, 0, 0, m.look.px(SIDE))?
+
+    let bar = m.column()?
+    bar.as_view().set_id(BAR)?
+    let rule = android.view_.View.new(c)?
+    m.part(rule, m.other(), .Rule)?
+    let across = android.widget.LinearLayout_LayoutParams.new_int_int(-1, m.look.px(1.0))?
+    across.set_margins(m.look.px(SIDE), 0, m.look.px(SIDE), 0)?
+    bar.add_view_view_layout_params(rule, across.as_layout_params())?
+    let open = m.button(OPEN, .Main, "Open Accessibility settings")?
+    m.put(bar, m.pair(0.0, android.view_.View.new(c)?, open)?, 0.0, SIDE, SIDE)?
+    for v in [settings, open] { v.set_on_click_listener(Settings {}.into_java()?)? }
+
     let scroll = android.widget.ScrollView.new(c)?
-    scroll.add_view(root.as_view())?
-    this.set_content_view(scroll.as_view())?
+    scroll.as_view().set_id(SCROLL)?
+    scroll.as_view().set_vertical_scroll_bar_enabled(false)?
+    scroll.as_view().set_over_scroll_mode(android.view_.View.OVER_SCROLL_NEVER()?)?
+    scroll.add_view(body.as_view())?
+    let page = Page { line, density }.into_java_context(c)?
+    page.set_orientation(1)?
+    page.add_view(top.as_view())?
+    page.add_view_view_layout_params(scroll.as_view(), android.widget.LinearLayout_LayoutParams.new_int_int_float(-1, 0, 1.0)?.as_layout_params())?
+    page.add_view(bar.as_view())?
+    this.set_content_view(page.as_view())?
+
     let r = Refresher {
         activity: ns.android.runtime.Jni.new_weak_ref(this.as_raw())?,
-        talk: ns.android.runtime.Jni.new_global_ref(talk.as_raw())?,
-        does: ns.android.runtime.Jni.new_global_ref(does.as_raw())?,
-        set: ns.android.runtime.Jni.new_global_ref(set.as_raw())?,
-        red: ns.android.runtime.Jni.new_global_ref(red.as_raw())?,
-        streaming: ns.android.runtime.Jni.new_global_ref(streaming.as_raw())?,
-        apart: ns.android.runtime.Jni.new_global_ref(apart.as_raw())?,
-        status: ns.android.runtime.Jni.new_global_ref(status.as_raw())?,
-        handler: 0,
+        regular: ns.android.runtime.Jni.new_global_ref(regular.as_raw())?,
+        bold: ns.android.runtime.Jni.new_global_ref(bold.as_raw())?,
+        parts: move m.parts,
+        shade: .None,
+        shown: [],
     }.into_java()?
     let h = android.os.Handler.new_looper_callback(android.os.Looper.get_main_looper()?, r)?
     a.handler = ns.android.runtime.Jni.new_global_ref(h.as_raw())?.raw
     set.set_on_click_listener(TalkKey { red: false, screen: a.handler }.into_java()?)?
     red.set_on_click_listener(TalkKey { red: true, screen: a.handler }.into_java()?)?
+    let (b, w) = (android.widget.Switch.from_raw(black.as_raw()), android.widget.Switch.from_raw(type_while.as_raw()))
+    b.set_checked(shade_of(c)? == .Black)?
+    b.set_on_checked_change_listener(Black { screen: a.handler }.into_java()?)?
+    w.set_checked(streams_everywhere(c)?)?
+    w.set_on_checked_change_listener(Streaming {}.into_java()?)?
+}
+
+/// The field to try it in; how high it is with one line, in pixels.
+fn Maker.field(mut m: Maker, field: android.widget.EditText) -> i32 needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+    let v = field.as_view()
+    let text = field.as_text_view()
+    let _ = m.text(text, ENTRY, .Field, "")?
+    field.set_hint("Tap here, hold your talk key and talk")?
+    // A line is 34 high for letters of 24, whatever size the phone makes of those. The typeface's own is less.
+    let more = text.get_text_size()? * 34.0 / 24.0 - text.get_paint()?.get_font_spacing()?
+    text.set_line_spacing(more, 1.0)?
+    v.set_background(android.graphics.drawable.Drawable.from_raw(0))?
+    // a hint of two lines keeps its room, and the first word would stand halfway down it
+    text.set_gravity(android.view_.Gravity.TOP()?)?
+    let caret = android.graphics.drawable.GradientDrawable.new()?
+    caret.set_size(m.look.px(2.0), 0)?
+    text.set_text_cursor_drawable(caret.as_drawable())?
+    // what is typed on the phone's own keys goes here, though the row at the top comes first
+    v.set_focused_by_default(true)?
+    (text.get_text_size()? * 34.0 / 24.0).to_i32()
+}
+
+fn Maker.list(m: Maker, id: i32) -> android.view_.View needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+    let v = Columns { gap: m.look.px(8.0), count: 1 }.into_java_context(m.c)?.as_view()
+    v.set_id(id)?
+    v
 }
 
 pub fn MainActivity.on_resume(mut a: MainActivity, this: android.app.Activity) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
@@ -154,88 +313,157 @@ pub fn MainActivity.on_pause(mut a: MainActivity, this: android.app.Activity) ne
     with_hub(the_hub_number()?) { h => h.gate.with { mut g => g.cancel() } }
 }
 
-fn allowed(c: android.content.Context, what: str) -> str needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
-    if c.check_self_permission(what)? == 0 { "allowed" } else { "NOT allowed (run the setup script)" }
+/// Control and Return press the filled button, where there is one.
+pub fn MainActivity.dispatch_key_event(mut a: MainActivity, this: android.app.Activity, e: android.view_.KeyEvent) -> bool needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+    let open = e.is_ctrl_pressed()? && e.get_key_code()? == android.view_.KeyEvent.KEYCODE_ENTER()? && this.find_view_by_id(BAR)?.get_visibility()? != GONE
+    if !open { return MainActivity.super_dispatch_key_event(this, e)? }
+    if e.get_action()? == android.view_.KeyEvent.ACTION_UP()? { let _ = this.find_view_by_id(OPEN)?.perform_click()? }
+    true
 }
 
-/// A line for each app with a choice of its own, other than `usual`, as `say` puts the app and the choice.
-fn single_apps(c: android.content.Context, what: str, usual: str, say: (str, str) -> str) -> str needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+// ---- what the screen says
+
+@derive(Copy)
+struct Screen { a: android.app.Activity, look: Look }
+
+fn Screen.find(s: Screen, id: i32) -> android.view_.View needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } { s.a.find_view_by_id(id)? }
+
+fn Screen.say(s: Screen, id: i32, words: str, tone: ptt.look.Tone) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+    let v = android.widget.TextView.from_raw(s.find(id)?.as_raw())
+    // the same words again would be read out again
+    if text_of(v.get_text()?)? != words { v.set_text(words)? }
+    v.set_text_color(solid(s.look.c.words(tone)))?
+}
+
+/// Only when it differs, as a finger may be dragging it.
+fn Screen.turn(s: Screen, id: i32, on: bool) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+    let w = android.widget.Switch.from_raw(s.find(id)?.as_raw())
+    if w.is_checked()? != on { w.set_checked(on)? }
+}
+
+fn Screen.line(s: Screen, row: ptt.checks.Row) -> android.view_.View needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+    let c = s.a.as_context()
+    let p = Pair { gap: s.look.px(10.0), words: true, beside: true }.into_java_context(c)?
+    p.as_view().set_padding(0, s.look.px(5.0), 0, s.look.px(5.0))?
+    for (words, size, tone) in [(row.name.clone(), Part.Words { tone: .Ink }, ptt.look.Tone.Ink), (row.value.words.clone(), Part.Note, row.value.tone)] {
+        let v = android.widget.TextView.new(c)?
+        s.look.shape(v, size)?
+        v.set_text(words)?
+        v.set_text_color(solid(s.look.c.words(tone)))?
+        p.add_view(v.as_view())?
+    }
+    p.as_view().set_screen_reader_focusable(true)?
+    p.as_view()
+}
+
+fn Refresher.list(mut r: Refresher, s: Screen, id: i32, move rows: Vec<ptt.checks.Row>) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+    if r.shown.any({ x => x.0 == id && x.1 == rows }) { return }
+    let v = android.view_.ViewGroup.from_raw(s.find(id)?.as_raw())
+    v.remove_all_views()?
+    for row in rows { v.add_view(s.line(row)?)? }
+    v.as_view().set_visibility(if rows.len() == 0 { GONE } else { 0 })?
+    r.shown.retain { x => x.0 != id }
+    r.shown.push((id, rows))
+}
+
+fn Screen.dress(s: Screen, shade: ptt.look.Shade, parts: Vec<(i32, Part)>) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+    for (id, part) in parts { s.look.draw(s.find(id)?, part)? }
+    let page = solid(s.look.c.page)
+    let w = s.a.get_window()?
+    w.set_background_drawable(android.graphics.drawable.ColorDrawable.new_int(page)?.as_drawable())?
+    w.set_status_bar_color(page)?
+    w.set_navigation_bar_color(page)?
+    // dark icons in the bars at the top and, which API 23 has no name for, at the bottom
+    w.get_decor_view()?.set_system_ui_visibility(if shade == .Light { android.view_.View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR()? | 0x10 } else { 0 })?
+}
+
+fn allowed(c: android.content.Context, what: str) -> bool needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } { c.check_self_permission(what)? == 0 }
+
+/// Each app with a choice of its own, other than `usual`.
+fn single_apps(c: android.content.Context, what: str, usual: str) -> Vec<ptt.checks.Row> needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
     let p = choices(c, what)?
-    let out = ""
+    let out: Vec<ptt.checks.Row> = []
     let keys = p.get_all()?.key_set()?.iterator()?
     while keys.has_next()? {
         let app = text_of(keys.next()?)?
         let choice = p.get_string(app, "")?
-        if app != "*" && choice != usual { out.push("${say(app_name(c, app), choice)}\n") }
+        if app != "*" && choice != usual { out.push(ptt.checks.row(app_name(c, app), ptt.checks.said(ptt.checks.capital(choice), .Soft))) }
     }
-    out
-}
-
-fn streaming_text(c: android.content.Context) -> str needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
-    let apart = single_apps(c, "streaming", if streams_everywhere(c)? { "on" } else { "off" }, { app, choice => "Streaming $choice in $app" })?
-    "${apart}To change one app, hold your talk key in it and say \"streaming mode\" or \"streaming mode off\"."
-}
-
-/// What was chosen, and how to choose.
-fn styles_text(c: android.content.Context) -> str needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
-    let all = chosen(c, "styles", "")?
-    let out = if all.len() > 0 { "Style: $all everywhere\n" } else { "Style: casual in messaging apps, professional elsewhere\n" }
-    out.push(single_apps(c, "styles", "", { app, choice => "$app: $choice" })?)
-    out.push("To change it, hold your talk key in an app and say \"casual mode\" or \"formal mode\". Add \"everywhere\" for all apps.")
     out
 }
 
 fn name_of(k: ptt.key.Key) -> str needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } { k.name(android.view_.KeyEvent.key_code_to_string(k.code)?) }
 
 /// The talk key and its buttons; true: it waits for a press to set another one.
-fn Refresher.show_key(r: Refresher, c: android.content.Context, running: bool) -> bool needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+fn Screen.show_key(s: Screen, running: bool) -> bool needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
     let waits = false
     let refused: Option<ptt.key.Key> = .None
     with_hub(the_hub_number()?) { h => h.gate.with { mut g =>
         waits = running && g.asks(now_ms())
         refused = g.refused
     } }
-    let k = talk_key(c)?
+    if !waits { refused = .None }
+    let k = talk_key(s.a.as_context())?
     let does = if !running { "Turn Red Button on first, under Accessibility settings." }
         else if !waits { "Hold it in a text field: it dictates. Press it anywhere else: your assistant opens. ${k.gives_up()}" }
         else if refused is .Some(x) { "${name_of(x)?} is needed to get around the phone. Choose another key." }
         else { "Waiting for a key. Ten seconds, then nothing changes." }
-    let talk = android.widget.TextView.from_raw(r.talk.raw)
-    talk.set_text(if waits { "Press the key you want to use" } else { "Talk key: ${name_of(k)?}" })?
-    talk.set_text_color(if waits { RED_INK } else { android.widget.Switch.from_raw(r.streaming.raw).get_current_text_color()? })?
-    android.widget.TextView.from_raw(r.does.raw).set_text(does)?
-    let set = android.widget.Button.from_raw(r.set.raw)
-    set.set_text(if waits { "Cancel" } else { "Set the talk key" })?
-    set.set_enabled(running)?
-    // 8: takes no room
-    android.view_.View.from_raw(r.red.raw).set_visibility(if waits || k.is(ptt.key.RED) { 8 } else { 0 })?
+    s.say(TALK, if waits { "Press the key you want to use" } else { ptt.checks.capital(name_of(k)?) }, .Ink)?
+    android.widget.TextView.from_raw(s.find(TALK)?.as_raw()).set_typeface(if waits { s.look.bold } else { s.look.regular })?
+    s.say(DOES, does.trim(), if refused is .Some(_) { .Red } else { .Soft })?
+    let set = s.find(SET)?
+    android.widget.TextView.from_raw(set.as_raw()).set_text(if waits { "Cancel" } else { "Set the talk key" })?
+    s.look.enable(set, .Plain, running)?
+    // Where the button stands under its heading or under the other one, a narrower one would move up beside it.
+    let under = set.get_top()? > 0 || android.view_.View.from_raw(set.get_parent()?.as_raw()).get_top()? > 0
+    android.widget.TextView.from_raw(set.as_raw()).set_min_width(if waits && under { set.get_width()? } else { 0 })?
+    // while it waits it keeps its room, so that Cancel stands where the press was
+    s.find(USE_RED)?.set_visibility(if k.is(ptt.key.RED) { GONE } else if waits { android.view_.View.INVISIBLE()? } else { 0 })?
     waits
 }
 
 pub fn Refresher.handle_message(mut r: Refresher, this: android.os.Handler_Callback, msg: android.os.Message) -> bool needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
     let _ = this
     let .Some(raw) = r.activity.upgrade()? else { return true }
-    let c = android.content.Context.from_raw(raw)
+    let a = android.app.Activity.from_raw(raw)
+    let c = a.as_context()
+    let shade = shade_of(c)?
+    let look = Look {
+        c: ptt.look.colors(shade),
+        regular: android.graphics.Typeface.from_raw(r.regular.raw), bold: android.graphics.Typeface.from_raw(r.bold.raw),
+        density: c.get_resources()?.get_display_metrics()?.field_density()?,
+    }
+    let s = Screen { a, look }
+    if r.shade != .Some(shade) {
+        s.dress(shade, r.parts)?
+        r.shade = .Some(shade)
+        r.shown.clear()
+    }
+
+    let p = prefs(c)?
     let running = java.lang.System.get_property_string_string("redbutton.running", "")? == "1"
     let ready = false
     with_hub(the_hub_number()?) { h => ready = h.ready.load(NOW) }
-    let p = prefs(c)?
-    let out = "Service: ${if running { "running" } else { "NOT running" }}"
-    out.push("\nSpeech model: ${if ready { "ready, offline (TinyASR)" } else if running { "loading..." } else { "not loaded" }}")
-    out.push("\nMicrophone: ${allowed(c, "android.permission.RECORD_AUDIO")?}")
-    out.push("\nKeyboard switching: ${allowed(c, "android.permission.WRITE_SECURE_SETTINGS")?}")
-    if p.get_boolean("mic_needs_ime", false)? {
-        out.push("\nThe microphone needs the keyboard switch (slower${if streams_everywhere(c)? { ", and streaming waits for the release" } else { "" }})")
+    let checks = ptt.checks.Checks {
+        on: running, microphone: allowed(c, "android.permission.RECORD_AUDIO")?,
+        switching: allowed(c, "android.permission.WRITE_SECURE_SETTINGS")?, ready, needs_switch: p.get_boolean("mic_needs_ime", false)?,
     }
-    out.push("\nLast: ${p.get_string("timing", "nothing yet")?}")
-    out.push("\n\n${styles_text(c)?}")
-    android.widget.TextView.from_raw(r.status.raw).set_text(out)?
-    android.widget.TextView.from_raw(r.apart.raw).set_text(streaming_text(c)?)?
-    // a finger may be dragging it
-    let w = android.widget.Switch.from_raw(r.streaming.raw)
+    let line = checks.line()
+    s.say(LINE, line.words, line.tone)?
+    r.list(s, CHECKS, checks.rows(p.get_string("timing", "")?))?
+    s.find(BAR)?.set_visibility(if running { GONE } else { 0 })?
+
     let on = streams_everywhere(c)?
-    if w.is_checked()? != on { w.set_checked(on)? }
-    let waits = r.show_key(c, running)?
+    s.turn(BLACK, shade == .Black)?
+    s.turn(STREAMING, on)?
+    s.say(STREAMS, checks.streaming(on), .Ink)?
+    r.list(s, STREAMS_APART, single_apps(c, "streaming", if on { "on" } else { "off" })?)?
+
+    let all = chosen(c, "styles", "")?
+    s.say(STYLES, if all.is_empty() { "Casual in messaging apps, professional elsewhere." } else { "${ptt.checks.capital(all)} everywhere." }, .Ink)?
+    r.list(s, STYLES_APART, single_apps(c, "styles", "")?)?
+
+    let waits = s.show_key(running)?
     let again = msg.get_target()?
     // a button asks for one in between
     again.remove_messages(REFRESH)?

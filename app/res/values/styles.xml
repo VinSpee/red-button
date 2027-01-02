@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Android shows the background while the app starts: the page's color, as in app/src/look.blood. -->
+    <style name="Main" parent="@android:style/Theme.DeviceDefault.Light.NoActionBar">
+        <item name="android:windowBackground">@color/page</item>
+    </style>
+    <color name="page">#F7F6F2</color>
+</resources>
