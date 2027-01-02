@@ -95,7 +95,7 @@ pub fn Gate.key(mut g: Gate, k: Key, what: Move, now_ms: u64) -> Does {
     .Set
 }
 
-// As read on a Titan 2 and as reported for Nothing's Essential Key.
+// As read on a Titan 2 Elite and as reported for Nothing's Essential Key.
 const VOLUME_DOWN: Key = Key { code: 25, scan: 114 }
 const ESSENTIAL: Key = Key { code: 0, scan: 250 }
 

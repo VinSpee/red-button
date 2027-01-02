@@ -12,7 +12,7 @@ It is written in [Blood](https://github.com/anomalyco/blood). The only Java is f
 
 ## What it needs
 
-- An Android phone with a key to spare. That can be a side key, a volume key, the button on a wired headset, or a key on a keyboard or clicker. The only phone it has been tried on is a **Unihertz Titan 2**; other keys have been tried on Android's emulator.
+- An Android phone with a key to spare. That can be a side key, a volume key, the button on a wired headset, or a key on a keyboard or clicker. The only phone it has been tried on is a **Unihertz Titan 2 Elite**; other keys have been tried on Android's emulator.
 - Android 13 or later, and a 64-bit ARM processor with the ARMv8.2 dot product and half-precision instructions. It crashes without them.
 - A computer with [adb](https://developer.android.com/tools/releases/platform-tools), once, for the setup.
 - English. The model also knows Russian and Ukrainian, but the app asks it for English.
@@ -74,7 +74,7 @@ Some fields get their words when you let go, as without streaming: terminals, pa
 
 ## How fast it is
 
-Measured on one Titan 2 (Dimensity 7300), with recorded sentences played into the app's own recognizer at the speed of speech.
+Measured on one Titan 2 Elite, with recorded sentences played into the app's own recognizer at the speed of speech.
 
 | | |
 | --- | --- |
