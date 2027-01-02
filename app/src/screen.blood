@@ -297,7 +297,8 @@ fn Maker.field(mut m: Maker, field: android.widget.EditText) -> i32 needs { ns.a
 }
 
 fn Maker.list(m: Maker, id: i32) -> android.view_.View needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
-    let v = Columns { gap: m.look.px(8.0), count: 1 }.into_java_context(m.c)?.as_view()
+    // 8 between two lines that have 10 of their own at each side, or a choice seems to belong to the next name
+    let v = Columns { gap: m.look.px(28.0), count: 1 }.into_java_context(m.c)?.as_view()
     v.set_id(id)?
     v
 }
