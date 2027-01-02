@@ -1,0 +1,118 @@
+//! The talk key: which key it is, how another one is set, and what every key press is for.
+namespace ptt.key
+
+/// A key as Android reports it. Keys that Android has no name for all have code 0; their scan codes differ.
+@derive(Copy, Eq, Hash, Show)
+pub struct Key { pub code: i32, pub scan: i32 }
+
+/// The Titan 2's red key: the talk key until another one is set.
+pub const RED: Key = Key { code: 401, scan: 0 }
+
+/// How long the press that sets the talk key is waited for.
+pub const PATIENCE_MS: u64 = 10000
+
+/// Home, Back and App switch: without them there is no way around the phone.
+const NEEDED: [i32; 3] = [3, 4, 187]
+
+/// Two keyboards can have the same key under different scan codes, so those count only without a name.
+pub fn Key.is(k: Key, other: Key) -> bool { k.code == other.code && (k.code != 0 || k.scan == other.scan) }
+
+/// In plain words. `android` is Android's own name for the code, such as KEYCODE_VOLUME_DOWN, or the
+/// number again where it has none.
+pub fn Key.name(k: Key, android: str) -> str {
+    if k.is(RED) { return "the red key (key 401)" }
+    if k.code == 0 { return "scan ${k.scan}" }
+    if k.code == 79 { return "Headset button" }
+    if !android.starts_with("KEYCODE_") { return "key ${k.code}" }
+    let words = std.text.lower(android["KEYCODE_".len()..]).replace("_", " ")
+    "${std.text.upper(words[..1])}${words[1..]}"
+}
+
+/// What the key no longer does for the phone while it is the talk key; "": nothing that is known here.
+pub fn Key.gives_up(k: Key) -> str {
+    match k.code {
+        24 | 25 => "It no longer changes the volume."
+        79 | 85 => "It no longer plays or pauses."
+        _ => ""
+    }
+}
+
+@derive(Copy, Eq, Hash, Show)
+pub enum Move { Down, Repeat, Up }
+
+/// What to do about a move of a key. All but Pass keep it from every other app.
+@derive(Copy, Eq, Hash, Show)
+pub enum Does {
+    Pass
+    Take
+    /// The talk key went down, or came up again.
+    Press
+    Release
+    /// This is the talk key from now on, and what the one before began is over.
+    Set
+}
+
+/// Every move of every key goes through here.
+@derive(Eq, Hash)
+pub struct Gate {
+    pub talk: Key
+    /// The next press sets the talk key, until this time; 0: it does not.
+    until_ms: u64
+    /// The last press was of this key, which cannot be the talk key.
+    pub refused: Option<Key>
+    /// Keys that are down and whose press no other app got, so none gets the rest of it either.
+    kept: Vec<Key>
+}
+
+pub fn Gate.new(talk: Key) -> Gate { Gate { talk, until_ms: 0, refused: .None, kept: [] } }
+
+pub fn Gate.ask(mut g: Gate, now_ms: u64) {
+    g.until_ms = now_ms + PATIENCE_MS
+    g.refused = .None
+}
+
+pub fn Gate.cancel(mut g: Gate) { g.until_ms = 0 }
+
+pub fn Gate.asks(g: Gate, now_ms: u64) -> bool { now_ms < g.until_ms }
+
+pub fn Gate.key(mut g: Gate, k: Key, what: Move, now_ms: u64) -> Does {
+    let kept = g.kept.any { x => x.is(k) }
+    // the assistant that a press opened may have brought a text field by now, so this is no new press
+    if what is .Repeat { return if kept { .Take } else { .Pass } }
+    // also when it goes down: it came up unseen, such as with the screen off
+    g.kept.retain { x => !x.is(k) }
+    if what is .Up { return if !kept { .Pass } else if k.is(g.talk) { .Release } else { .Take } }
+    if !g.asks(now_ms) && !k.is(g.talk) { return .Pass }
+    g.kept.push(k)
+    if !g.asks(now_ms) { return .Press }
+    if NEEDED.any({ n => n == k.code }) {
+        g.ask(now_ms)
+        g.refused = .Some(k)
+        return .Take
+    }
+    g.cancel()
+    g.talk = k
+    .Set
+}
+
+// As read on a Titan 2 and as reported for Nothing's Essential Key.
+const VOLUME_DOWN: Key = Key { code: 25, scan: 114 }
+const ESSENTIAL: Key = Key { code: 0, scan: 250 }
+
+test "a key goes by its code, and by its scan code only without one" {
+    assert RED.is(Key { code: 401, scan: 250 })
+    assert VOLUME_DOWN.is(Key { code: 25, scan: 1 })
+    assert !VOLUME_DOWN.is(Key { code: 24, scan: 114 })
+    assert ESSENTIAL.is(ESSENTIAL)
+    assert !ESSENTIAL.is(Key { code: 0, scan: 251 })
+    assert !ESSENTIAL.is(Key { code: 401, scan: 250 })
+}
+
+test "a key's name is Android's in plain words, or its number" {
+    assert RED.name("401") == "the red key (key 401)"
+    assert VOLUME_DOWN.name("KEYCODE_VOLUME_DOWN") == "Volume down"
+    assert Key { code: 79, scan: 226 }.name("KEYCODE_HEADSETHOOK") == "Headset button"
+    assert Key { code: 131, scan: 59 }.name("KEYCODE_F1") == "F1"
+    assert Key { code: 402, scan: 251 }.name("402") == "key 402"
+    assert ESSENTIAL.name("KEYCODE_UNKNOWN") == "scan 250"
+}

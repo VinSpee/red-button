@@ -42,7 +42,7 @@ fi
 
 if [ "${1:-}" = --check ]; then
     rm -rf "$W"; mkdir -p "$W/src"; cp tools/rules/package.* "$W/"
-    cp app/src/{order,stream,style}.blood tools/rules/*_tests.blood "$W/src/"
+    cp app/src/{key,order,stream,style}.blood tools/rules/*_tests.blood "$W/src/"
     cd "$W"; "$BLOOD" pkg fetch; exec "$BLOOD" test
 fi
 
