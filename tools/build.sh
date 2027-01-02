@@ -2,6 +2,7 @@
 # Builds Red Button from source on Linux (x86-64 or arm64) into out/red-button-unsigned.apk.
 #   tools/build.sh            the app
 #   tools/build.sh --check    only the tests that need no Android; for these a C compiler, curl and git are enough
+#   tools/build.sh --hearing  only the recognizer's tests, with a recorded voice; the same tools, on an ARM processor with the dot product
 #   tools/build.sh --tests    a build with tools/phone-tests inside, in out/tests, to run without installing
 #
 # On Ubuntu 24.04 it needs:
@@ -18,6 +19,12 @@ mkdir -p "$DEPS"
 fetch() { # url sha256 file
     [ -f "$DEPS/$3" ] || { curl -fL --retry 3 -sS -o "$DEPS/$3.new" "$1"; mv "$DEPS/$3.new" "$DEPS/$3"; }
     echo "$2  $DEPS/$3" | sha256sum -c --quiet - || { rm -f "$DEPS/$3"; echo "$3 does not match its SHA-256" >&2; exit 1; }
+}
+
+models() { # the speech model and the voice detector
+    local tiny=https://raw.githubusercontent.com/dkaraush/tinyasr/c2e03f26442ab2e4b9e14c3919a85eede2f86d84/models
+    fetch $tiny/en-ru-uk.tzf.gz 5215d4e6c90b9c119f1267862d83833ba5b6ea9c28c5df4ebefe4265e26f2f53 en-ru-uk.tzf.gz
+    fetch $tiny/silero_vad.onnx.gz 4f4fd094f7d05a852d037c5c190c91fd2c0b87047f4f788da63ad7322e7fbc13 silero_vad.onnx.gz
 }
 
 # ---- what the build needs
@@ -39,6 +46,15 @@ if [ "${1:-}" = --check ]; then
     cd "$W"; "$BLOOD" pkg fetch; exec "$BLOOD" test
 fi
 
+if [ "${1:-}" = --hearing ]; then
+    models
+    fetch https://raw.githubusercontent.com/ggml-org/whisper.cpp/b0a11594aec50892a02cd8d129eee2dfe93a8bb8/samples/jfk.wav \
+        59dfb9a4acb36fe2a2affc14bacbee2920ff435cb13cc314a08c13f66ba7860e jfk.wav
+    rm -rf "$W"; mkdir -p "$W"; cp -r packages/blood-stt/{package.blood,ears} "$W/"; cp tools/hearing/*_tests.blood "$W/ears/"
+    cp "$DEPS"/{en-ru-uk.tzf.gz,silero_vad.onnx.gz,jfk.wav} "$W/"
+    cd "$W"; exec "$BLOOD" test --release --timeout 120
+fi
+
 # Blood for Android: the JNI runtime, and the tool that writes bindings and Java shims
 NSB=$DEPS/nativescript-android-blood; nsb=0a2fa64a20a83b5d65a56b7a63456dff9c00d338
 [ -d "$NSB" ] || git clone -q https://github.com/herefishyfish/nativescript-android-blood.git "$NSB"
@@ -47,10 +63,7 @@ git -C "$NSB" -c advice.detachedHead=false checkout -q $nsb
 fetch https://registry.npmjs.org/@nativescript/android/-/android-9.1.3.tgz 3cb5723969d01a2caeb9a508fe7b891bead2795bdc8b791077194a2d8f2acb4b nativescript-android.tgz
 [ -f "$DEPS/metadata-generator.jar" ] || tar xzf "$DEPS/nativescript-android.tgz" -O package/framework/build-tools/android-metadata-generator.jar > "$DEPS/metadata-generator.jar"
 
-# the speech model and the voice detector
-tiny=https://raw.githubusercontent.com/dkaraush/tinyasr/c2e03f26442ab2e4b9e14c3919a85eede2f86d84/models
-fetch $tiny/en-ru-uk.tzf.gz 5215d4e6c90b9c119f1267862d83833ba5b6ea9c28c5df4ebefe4265e26f2f53 en-ru-uk.tzf.gz
-fetch $tiny/silero_vad.onnx.gz 4f4fd094f7d05a852d037c5c190c91fd2c0b87047f4f788da63ad7322e7fbc13 silero_vad.onnx.gz
+models
 
 # ---- Android's classes: API 23, plus the newer methods that the app calls (tools/Patch.java)
 
