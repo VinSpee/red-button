@@ -50,7 +50,11 @@ fn PttService.connect(mut s: PttService, this: android.accessibilityservice.Acce
     let h = android.os.Handler.new_looper_callback(android.os.Looper.get_main_looper()?, Brain.new(s.hub, me).into_java()?)?
     s.handler = ns.android.runtime.Jni.new_global_ref(h.as_raw())?.raw
     let raw = s.handler
-    with_hub(s.hub) { x => x.handler.store(raw, NOW) }
+    let talk = talk_key(c)?
+    with_hub(s.hub) { x =>
+        x.handler.store(raw, NOW)
+        x.gate.with { mut g => g = ptt.key.Gate.new(talk) }
+    }
     let filter = android.content.IntentFilter.new()?
     filter.add_action("android.intent.action.PTT.down")?
     filter.add_action("android.intent.action.PTT.up")?
@@ -100,11 +104,38 @@ pub fn PttService.on_unbind(mut s: PttService, this: android.accessibilityservic
 pub fn PttService.on_destroy(mut s: PttService, this: android.accessibilityservice.AccessibilityService) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } { s.clean_up(this)? }
 
 pub fn PttService.on_key_event(mut s: PttService, this: android.accessibilityservice.AccessibilityService, e: android.view_.KeyEvent) -> bool needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
-    if e.get_key_code()? != 401 { return false }
-    if e.get_action()? != 0 { key_up(s.hub) }
-    // held on, it repeats; by then the assistant may have brought a text field of its own
-    else if e.get_repeat_count()? == 0 { pressed(s.hub, this.as_raw()) }
+    let k = ptt.key.Key { code: e.get_key_code()?, scan: e.get_scan_code()? }
+    let what: ptt.key.Move = if e.get_action()? != 0 { .Up } else if e.get_repeat_count()? == 0 { .Down } else { .Repeat }
+    let does: ptt.key.Does = .Pass
+    with_hub(s.hub) { h => h.gate.with { mut g => does = g.key(k, what, now_ms()) } }
+    match does {
+        .Pass => return false
+        .Take => {}
+        .Press => pressed(s.hub, this.as_raw())
+        .Release => key_up(s.hub)
+        .Set => talk_key_is(this.as_context(), s.hub, k)?
+    }
     true
+}
+
+// ---- the talk key, kept as its code and its scan code
+
+pub fn now_ms() -> u64 { std.perf.now_ns() / 1000000 }
+
+pub fn talk_key(c: android.content.Context) -> ptt.key.Key needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+    let p = prefs(c)?
+    ptt.key.Key { code: p.get_int("talk_code", ptt.key.RED.code)?, scan: p.get_int("talk_scan", ptt.key.RED.scan)? }
+}
+
+/// From now on. A press of the last one ends here: its release is no longer that of the talk key.
+pub fn talk_key_is(c: android.content.Context, hub: i64, k: ptt.key.Key) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+    with_hub(hub) { h => h.gate.with { mut g => g.talk = k } }
+    key_up(hub)
+    let e = prefs(c)?.edit()?
+    let _ = e.put_int("talk_code", k.code)?
+    let _ = e.put_int("talk_scan", k.scan)?
+    e.apply()?
+    log("talk key: code ${k.code}, scan ${k.scan}")?
 }
 
 pub fn PttService.on_accessibility_event(mut s: PttService, this: android.accessibilityservice.AccessibilityService, e: Option<android.view_.accessibility.AccessibilityEvent>) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {

@@ -2,6 +2,8 @@
 namespace ptt
 
 const REFRESH: i32 = 1
+/// #a81d16, as Android counts colors.
+const RED_INK: i32 = -5759722
 
 @java.extend("android.app.Activity")
 @java.override(on_create: "before", on_resume: "before", on_pause: "before")
@@ -14,6 +16,10 @@ pub fn MainActivity.default() -> MainActivity { MainActivity { handler: 0 } }
 @java.override(handle_message)
 pub struct Refresher {
     pub activity: ns.android.runtime.WeakRef
+    pub talk: ns.android.runtime.GlobalRef
+    pub does: ns.android.runtime.GlobalRef
+    pub set: ns.android.runtime.GlobalRef
+    pub red: ns.android.runtime.GlobalRef
     pub streaming: ns.android.runtime.GlobalRef
     pub apart: ns.android.runtime.GlobalRef
     pub status: ns.android.runtime.GlobalRef
@@ -40,6 +46,19 @@ fn the_hub_number() -> i64 needs { ns.android.runtime.Jni } fails { ns.android.r
     std.num.parse_i64(java.lang.System.get_property_string_string("redbutton.hub", "0")?) catch { _ => 0 }
 }
 
+/// The two buttons of the talk key: to set another one, and to go back to the red key.
+@java.extend("android.view.View.OnClickListener")
+@java.override(on_click)
+pub struct TalkKey { pub red: bool, pub screen: u64 }
+
+pub fn TalkKey.on_click(mut t: TalkKey, this: android.view_.View_OnClickListener, v: android.view_.View) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+    let _ = this
+    let hub = the_hub_number()?
+    if t.red { talk_key_is(v.get_context()?, hub, ptt.key.RED)? }
+    else { with_hub(hub) { h => h.gate.with { mut g => if g.asks(now_ms()) { g.cancel() } else { g.ask(now_ms()) } } } }
+    let _ = android.os.Handler.from_raw(t.screen).send_empty_message(REFRESH)?
+}
+
 @java.extend("android.view.View.OnClickListener")
 @java.override(on_click)
 pub struct Settings {}
@@ -59,11 +78,10 @@ pub fn Settings.on_click(mut s: Settings, this: android.view_.View_OnClickListen
     v.get_context()?.start_activity(android.content.Intent.new_string("android.settings.ACCESSIBILITY_SETTINGS")?)?
 }
 
-fn button(c: android.content.Context, label: str, does: android.view_.View_OnClickListener) -> android.widget.Button needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+fn button(c: android.content.Context, label: str) -> android.widget.Button needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
     let b = android.widget.Button.new(c)?
     b.set_text(label)?
     b.set_all_caps(false)?
-    b.set_on_click_listener(does)?
     b
 }
 
@@ -76,8 +94,19 @@ pub fn MainActivity.on_create(mut a: MainActivity, this: android.app.Activity, s
     root.set_padding(pad, pad, pad, pad)?
     root.set_on_apply_window_insets_listener(Insets { pad }.into_java()?)?
     let field = android.widget.EditText.new(c)?
-    field.set_hint("Tap here, hold the red button and talk")?
+    field.set_hint("Tap here, hold your talk key and talk")?
     root.add_view(field.as_view())?
+    let talk = android.widget.TextView.new(c)?
+    talk.set_padding(0, pad / 2, 0, 0)?
+    talk.set_typeface(android.graphics.Typeface.create("sans-serif-medium", 0)?)?
+    root.add_view(talk.as_view())?
+    let does = android.widget.TextView.new(c)?
+    does.set_padding(0, 0, 0, pad / 2)?
+    root.add_view(does.as_view())?
+    let set = button(c, "Set the talk key")?
+    root.add_view(set.as_view())?
+    let red = button(c, "Use the red key")?
+    root.add_view(red.as_view())?
     let streaming = android.widget.Switch.new(c)?
     streaming.set_text("Streaming: type while I talk")?
     streaming.set_checked(streams_everywhere(c)?)?
@@ -90,10 +119,19 @@ pub fn MainActivity.on_create(mut a: MainActivity, this: android.app.Activity, s
     root.add_view(apart.as_view())?
     let status = android.widget.TextView.new(c)?
     root.add_view(status.as_view())?
-    root.add_view(button(c, "Accessibility settings (turn Red Button on there)", Settings {}.into_java()?)?.as_view())?
-    this.set_content_view(root.as_view())?
+    let settings = button(c, "Accessibility settings (turn Red Button on there)")?
+    settings.set_on_click_listener(Settings {}.into_java()?)?
+    root.add_view(settings.as_view())?
+    // with large text it is taller than the Titan 2's square screen
+    let scroll = android.widget.ScrollView.new(c)?
+    scroll.add_view(root.as_view())?
+    this.set_content_view(scroll.as_view())?
     let r = Refresher {
         activity: ns.android.runtime.Jni.new_weak_ref(this.as_raw())?,
+        talk: ns.android.runtime.Jni.new_global_ref(talk.as_raw())?,
+        does: ns.android.runtime.Jni.new_global_ref(does.as_raw())?,
+        set: ns.android.runtime.Jni.new_global_ref(set.as_raw())?,
+        red: ns.android.runtime.Jni.new_global_ref(red.as_raw())?,
         streaming: ns.android.runtime.Jni.new_global_ref(streaming.as_raw())?,
         apart: ns.android.runtime.Jni.new_global_ref(apart.as_raw())?,
         status: ns.android.runtime.Jni.new_global_ref(status.as_raw())?,
@@ -101,6 +139,8 @@ pub fn MainActivity.on_create(mut a: MainActivity, this: android.app.Activity, s
     }.into_java()?
     let h = android.os.Handler.new_looper_callback(android.os.Looper.get_main_looper()?, r)?
     a.handler = ns.android.runtime.Jni.new_global_ref(h.as_raw())?.raw
+    set.set_on_click_listener(TalkKey { red: false, screen: a.handler }.into_java()?)?
+    red.set_on_click_listener(TalkKey { red: true, screen: a.handler }.into_java()?)?
 }
 
 pub fn MainActivity.on_resume(mut a: MainActivity, this: android.app.Activity) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
@@ -111,6 +151,7 @@ pub fn MainActivity.on_resume(mut a: MainActivity, this: android.app.Activity) n
 pub fn MainActivity.on_pause(mut a: MainActivity, this: android.app.Activity) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
     let _ = this
     android.os.Handler.from_raw(a.handler).remove_messages(REFRESH)?
+    with_hub(the_hub_number()?) { h => h.gate.with { mut g => g.cancel() } }
 }
 
 fn allowed(c: android.content.Context, what: str) -> str needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
@@ -132,7 +173,7 @@ fn single_apps(c: android.content.Context, what: str, usual: str, say: (str, str
 
 fn streaming_text(c: android.content.Context) -> str needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
     let apart = single_apps(c, "streaming", if streams_everywhere(c)? { "on" } else { "off" }, { app, choice => "Streaming $choice in $app" })?
-    "${apart}To change one app, hold the red button in it and say \"streaming mode\" or \"streaming mode off\"."
+    "${apart}To change one app, hold your talk key in it and say \"streaming mode\" or \"streaming mode off\"."
 }
 
 /// What was chosen, and how to choose.
@@ -140,8 +181,35 @@ fn styles_text(c: android.content.Context) -> str needs { ns.android.runtime.Jni
     let all = chosen(c, "styles", "")?
     let out = if all.len() > 0 { "Style: $all everywhere\n" } else { "Style: casual in messaging apps, professional elsewhere\n" }
     out.push(single_apps(c, "styles", "", { app, choice => "$app: $choice" })?)
-    out.push("To change it, hold the red button in an app and say \"casual mode\" or \"formal mode\". Add \"everywhere\" for all apps.")
+    out.push("To change it, hold your talk key in an app and say \"casual mode\" or \"formal mode\". Add \"everywhere\" for all apps.")
     out
+}
+
+fn name_of(k: ptt.key.Key) -> str needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } { k.name(android.view_.KeyEvent.key_code_to_string(k.code)?) }
+
+/// The talk key and its buttons; true: it waits for a press to set another one.
+fn Refresher.show_key(r: Refresher, c: android.content.Context, running: bool) -> bool needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
+    let waits = false
+    let refused: Option<ptt.key.Key> = .None
+    with_hub(the_hub_number()?) { h => h.gate.with { mut g =>
+        waits = running && g.asks(now_ms())
+        refused = g.refused
+    } }
+    let k = talk_key(c)?
+    let does = if !running { "Turn Red Button on first, under Accessibility settings." }
+        else if !waits { "Hold it in a text field: it dictates. Press it anywhere else: your assistant opens. ${k.gives_up()}" }
+        else if refused is .Some(x) { "${name_of(x)?} is needed to get around the phone. Choose another key." }
+        else { "Waiting for a key. Ten seconds, then nothing changes." }
+    let talk = android.widget.TextView.from_raw(r.talk.raw)
+    talk.set_text(if waits { "Press the key you want to use" } else { "Talk key: ${name_of(k)?}" })?
+    talk.set_text_color(if waits { RED_INK } else { android.widget.Switch.from_raw(r.streaming.raw).get_current_text_color()? })?
+    android.widget.TextView.from_raw(r.does.raw).set_text(does)?
+    let set = android.widget.Button.from_raw(r.set.raw)
+    set.set_text(if waits { "Cancel" } else { "Set the talk key" })?
+    set.set_enabled(running)?
+    // 8: takes no room
+    android.view_.View.from_raw(r.red.raw).set_visibility(if waits || k.is(ptt.key.RED) { 8 } else { 0 })?
+    waits
 }
 
 pub fn Refresher.handle_message(mut r: Refresher, this: android.os.Handler_Callback, msg: android.os.Message) -> bool needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
@@ -167,7 +235,10 @@ pub fn Refresher.handle_message(mut r: Refresher, this: android.os.Handler_Callb
     let w = android.widget.Switch.from_raw(r.streaming.raw)
     let on = streams_everywhere(c)?
     if w.is_checked()? != on { w.set_checked(on)? }
+    let waits = r.show_key(c, running)?
     let again = msg.get_target()?
-    let _ = again.send_empty_message_delayed(REFRESH, 700)?
+    // a button asks for one in between
+    again.remove_messages(REFRESH)?
+    let _ = again.send_empty_message_delayed(REFRESH, if waits { 100 } else { 700 })?
     true
 }
