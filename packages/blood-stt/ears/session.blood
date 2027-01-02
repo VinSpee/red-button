@@ -175,8 +175,8 @@ pub fn Session.guess(mut s: Session, m: Models) needs { std.tasks.Tasks, std.sys
 /// Silence for the last 160 ms.
 pub fn Session.at_rest(s: Session) -> bool { s.quiet >= 4 }
 
-/// A held voice pauses, and all it said was heard whole. It is not heard again before it goes on, and if the
-/// key came up now, these would be the words.
+/// A `streaming` voice pauses, and all it said was heard whole: if the key came up now, these would be the
+/// words.
 pub fn Session.paused(s: Session) -> bool { s.held && !s.silent && !s.fresh && s.quiet >= PAUSE }
 
 /// More sound (16 kHz, any length): what changed.

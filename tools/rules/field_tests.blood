@@ -15,8 +15,8 @@
 //! Not covered, as Android has no call that does two things at once and the app does not read the field:
 //! - what the person does between the two calls of an edit, which puts the cursor at a place and then
 //!   types there: text selected in that instant is typed over, and a key may be taken for the app's.
-//!   Words of ours that are selected just before both are typed over too, when the field has taken its
-//!   text out at the same time and the place is behind its end;
+//!   Words of ours that the person selects just before the two calls are typed over too when the field
+//!   took text out before that, as the place is then behind its end and is ignored;
 //! - text that the person selects after the app's own words were, and before these are removed;
 //! - a character that the person deletes in a field that reports once per frame, in the very frame in
 //!   which the app selects its words: the selection is then one place off.
@@ -75,7 +75,8 @@ struct World {
     /// How many final words are to be there whatever becomes of the field.
     owed: u64
     moves: u64
-    /// How often the field may still take its text out, and how many of our words it or the person took out.
+    /// How often the field may still take its text out, and how many of our words are gone: taken out by it
+    /// or by the person, or typed over.
     takes: u64
     taken: u64
     /// The words that wait until the app is not busy.
@@ -103,8 +104,8 @@ struct World {
     cut: bool
     /// Where the cursor was when the field started.
     began: ptt.stream.Cursor
-    /// The person did something, or the field did not answer in time: what is typed then stays, and
-    /// the newest words are not promised.
+    /// The person did something, or the field took its text out, moved on or did not answer in time: what is
+    /// typed then stays, so the field need not hold just the newest words.
     touched: bool
     removed: bool
 }

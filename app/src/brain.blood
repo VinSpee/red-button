@@ -398,8 +398,8 @@ fn Brain.write(mut b: Brain) needs { ns.android.runtime.Jni } fails { ns.android
         b.newest = if s.draft { s.text.clone() } else { "" }
         if s.draft { b.write_draft(s.text)? } else { b.write_last(s)? }
     }
-    // its words are not all in when the field changed in the middle of an edit or had text selected, and no
-    // other draft comes once the voice pauses
+    // the field may not have taken all of it (an edit was cut short, text was selected, no cursor was known
+    // yet), and no other draft comes once the voice pauses
     if b.newest.len() > 0 && !b.stream.busy() { b.write_draft(b.newest)? }
     if any && b.idle() && b.pending.len() == 0 { b.restore_ime()? }
 }

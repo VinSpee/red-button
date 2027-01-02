@@ -37,7 +37,7 @@ enum Step {
     Idle
     /// Nothing is typed until the field that Android was asked for reports its cursor.
     Asking
-    /// Our words that are to go are being selected; the words that the field is to hold then.
+    /// Our words that are to go are being selected; what `typed` is to be then.
     Selecting { words: str }
     /// The selected words are being removed, at this place, before the typing.
     Removing { at: i64 }
@@ -57,16 +57,17 @@ pub struct Stream {
     pub reports: Reports
     /// The press whose words are being typed.
     press: u64
-    /// What it typed before somebody else changed the field or moved the cursor, and where the last of that
-    /// ended. It is never touched again.
+    /// What it typed that is never touched again, as somebody else changed the field or moved the cursor, or
+    /// the field closed or did not answer in time; and where the last of that ended.
     kept: str
     kept_end: i64
     /// What it has typed since, and where that begins.
     typed: str
     from: i64
-    /// `typed` begins with a space, as it goes on right behind words that are there.
+    /// `typed` begins with a space, as it goes in behind words of ours.
     spaced: bool
-    /// The field did not answer in time. What it reports before the cursor is behind our words may be old.
+    /// The field did not answer in time: until it reports the cursor at the end of our words, its reports
+    /// may be old.
     slow: bool
     step: Step
     /// What was selected last to be removed: our own words.
@@ -75,7 +76,7 @@ pub struct Stream {
     loose: bool
     /// Counts the edits, so that a late timer is told from a timely one.
     pub edit: u64
-    /// The field is no longer the one that holds the typed words.
+    /// The field that takes text now does not hold the end of `kept`.
     away: bool
     /// The final words, until the field holds them.
     last: Option<str>
@@ -191,9 +192,8 @@ fn Stream.turn_into(mut s: Stream, words: str) -> Vec<Edit> {
     [.Insert { at: .Some(wrong.b), text: more }]
 }
 
-/// The next words go in at `x`.
 fn Stream.begin(mut s: Stream, x: i64) {
-    // right behind our words, what was typed after them, or the last of them where the field took out the others
+    // anywhere behind our words, or right behind the last of them where the field took out what was before
     s.spaced = s.kept.len() > 0 && !s.away && (x >= s.kept_end || ends_with_units(s.kept, x))
     s.from = x
 }
@@ -205,7 +205,6 @@ fn Stream.own(s: Stream, words: str) -> str {
     if s.spaced && rest.len() > 0 { " $rest" } else { rest }
 }
 
-/// Somebody else changed the field or moved the cursor.
 fn Stream.keep(mut s: Stream) {
     if s.typed.len() == 0 { return }
     s.away = false
@@ -354,9 +353,9 @@ pub fn unfinished(text: str) -> str {
     text[..end].clone()
 }
 
-/// Do the words at the end of `text` take up just `n` units?
+/// Do the last words of `text`, or all of them, take up just `n` units?
 fn ends_with_units(text: str, n: i64) -> bool {
-    for i in 0..text.len() { if text.byte(i) == ' ' && units(text[i + 1..]) == n { return n > 0 } }
+    for i in 0..text.len() { if (i == 0 || text.byte(i - 1) == ' ') && units(text[i..]) == n { return true } }
     false
 }
 
@@ -373,7 +372,7 @@ pub fn remaining(typed: str, words: str) -> str {
     let t = typed.split(" ").filter { w => w.len() > 0 }.map { w => plain(w) }
     let f = words.split(" ")
     let g = f.map { w => plain(w) }
-    // how many words differ between all that were typed and the first j of the final ones
+    // how many words differ between all that were typed and the first j of `words`
     let row = Vec.new<u64>()
     for j in 0..f.len() + 1 { row.push(j) }
     for i in 0..t.len() {
@@ -434,6 +433,15 @@ test "after a field takes a phrase out, the next words go in behind what it left
     assert s.draft("Hello there, how are you") == [.Insert { at: .Some(3), text: " are you" }]
     let _ = s.seen(point(11))
     assert s.finish("Hello there, how are you today. ") == [.Insert { at: .Some(11), text: " today. " }]
+}
+
+test "after a field takes out only what was there before, the next words go in behind ours" {
+    let s = Stream.new()
+    let _ = s.seen(point(4))
+    let _ = s.draft("Hello")
+    let _ = s.seen(point(9))
+    let _ = s.seen(point(5))
+    assert s.draft("Hello there") == [.Insert { at: .Some(5), text: " there" }]
 }
 
 test "after a field takes all its text out, the next words go in without a space" {

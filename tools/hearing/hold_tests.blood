@@ -2,6 +2,9 @@
 //! The rule comes from a user's report that streaming held on to the last word until the button was let go:
 //! once the voice pauses, every word said before the pause is shown.
 //!
+//! Not covered: a processor so slow that the recognizer hears again less often, as the clock stands still
+//! here.
+//!
 //! The recording is from President Kennedy's inaugural address of 20 January 1961, which is in the public
 //! domain. `tools/build.sh --hearing` puts it, and the two models, where this runs.
 namespace ears.hold_tests
@@ -9,7 +12,7 @@ namespace ears.hold_tests
 /// 20 ms of sound.
 const STEP: u64 = 320
 
-/// What was said by the end of each pause, in ms: 80 ms before the voice goes on, and at last a second
+/// What was said by the end of each pause, in ms: just before the voice goes on, and at last a second
 /// after the recording ends.
 const SAID: [(u64, str); 4] = [
     (3280, "and so my fellow americans"),
