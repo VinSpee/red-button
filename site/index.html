@@ -34,10 +34,12 @@
       <div class="try" id="try">
         <div class="field">
           <p class="to">To: Sam</p>
-          <p class="typed" aria-live="polite"><span id="typed">Running ten minutes late, save me a seat.</span><i aria-hidden="true"></i></p>
+          <p class="typed" aria-hidden="true"><span id="typed">Running ten minutes late, save me a seat.</span><span class="bars" id="bars" hidden><b></b><b></b><b></b><b></b><b></b></span><i></i></p>
+          <p class="hid" id="spoken" aria-live="polite">Running ten minutes late, save me a seat.</p>
+          <button type="button" role="switch" aria-checked="true" class="switch" id="streaming"><span class="track" aria-hidden="true"></span>Streaming: type while I talk</button>
         </div>
         <button type="button" id="key" class="key" aria-describedby="hint"><span class="hid">Hold to talk</span></button>
-        <p class="hint" id="hint">Hold the red key. It is only a drawing: this page does not listen.</p>
+        <p class="hint" id="hint" aria-live="polite">Hold the red key. It is only a drawing: this page does not listen.</p>
       </div>
     </section>
 
