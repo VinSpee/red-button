@@ -30,7 +30,9 @@ fn the_hub(c: android.content.Context) -> i64 needs { ns.android.runtime.Jni } f
     let n = std.num.parse_i64(old) catch { _ => 0 }
     if n != 0 { return n }
     let hub = make_hub()
-    java.lang.Thread.new_runnable_string(Mic { hub }.into_java()?, "mic")?.start()?
+    // from the app, as the service may end before the process does
+    let power = ns.android.runtime.Jni.new_global_ref(c.get_application_context()?.get_system_service_string("power")?.as_raw())?.raw
+    java.lang.Thread.new_runnable_string(Mic { hub, power }.into_java()?, "mic")?.start()?
     let apk = c.get_application_info()?.field_sourceDir()?
     java.lang.Thread.new_runnable_string(Ears { hub, apk }.into_java()?, "ears")?.start()?
     set_property("redbutton.hub", "$hub")?

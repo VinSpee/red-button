@@ -6,14 +6,27 @@ const STEP: i32 = 320
 
 @java.extend("java.lang.Runnable")
 @java.override(run)
-pub struct Mic { pub hub: i64 }
+pub struct Mic {
+    pub hub: i64
+    /// A global reference to the android.os.PowerManager.
+    pub power: u64
+}
 
 pub fn Mic.run(mut m: Mic, this: java.lang.Runnable) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
     let _ = this
     android.os.Process.set_thread_priority(-19)?
     let buf = java.nio.ByteBuffer.allocate_direct(STEP)?
     let _ = buf.order_byte_order(java.nio.ByteOrder.LITTLE_ENDIAN()?)?
-    with_hub(m.hub) { h => record(h, buf) }
+    with_hub(m.hub) { h => record(h, buf, android.os.PowerManager.from_raw(m.power)) }
+}
+
+/// The press to record; 0: none. With the screen off Android keeps the keys from the service, a release
+/// too, so a press ends with the screen. Its broadcast for that comes only once the display is dark.
+fn wanted(h: Hub, power: android.os.PowerManager) -> u64 needs { ns.android.runtime.Jni } {
+    let id = h.target.load(NOW)
+    if id == 0 || (try { power.is_interactive()? } catch { _ => false }) { return id }
+    h.cut(id)
+    0
 }
 
 fn open() -> u64 needs { ns.android.runtime.Jni } {
@@ -63,12 +76,12 @@ fn step(rec: u64, buf: java.nio.ByteBuffer, h: Hub) -> Vec<f32> needs { ns.andro
     out
 }
 
-fn record(h: Hub, buf: java.nio.ByteBuffer) needs { ns.android.runtime.Jni } {
+fn record(h: Hub, buf: java.nio.ByteBuffer, power: android.os.PowerManager) needs { ns.android.runtime.Jni } {
     let rec = open() // ahead of time, but not recording
     let seen: u64 = 0
     while true {
         h.wake.acquire(1)
-        let id = h.target.load(NOW)
+        let id = wanted(h, power)
         if id == 0 {
             // over before it began: say so, as somebody waits for it
             let p = h.press.load(NOW)
@@ -93,7 +106,7 @@ fn record(h: Hub, buf: java.nio.ByteBuffer) needs { ns.android.runtime.Jni } {
                 h.live_ns.store(std.perf.now_ns(), NOW)
                 tell(h, LIVE, id)
             }
-            let now = h.target.load(NOW)
+            let now = wanted(h, power)
             let _ = h.chunks.send(Chunk { press: id, sound: move sound, last: now != id, broken })
             seen = id
             if now == 0 { break }

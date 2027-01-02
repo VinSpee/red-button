@@ -59,6 +59,14 @@ pub struct Hub {
     pub asked_ns: std.sync.Atomic<u64>
 }
 
+/// Press `id` ends here, unless it has: nothing more of it is recorded, not even the tail that a release
+/// leaves. From the recording thread, while the main thread may begin the next press.
+pub fn Hub.cut(h: Hub, id: u64) {
+    let _ = h.target.compare_exchange(id, 0, NOW, NOW)
+    let (_, held) = h.released.compare_exchange(id - 1, id, NOW, NOW)
+    if held { h.up_ns.store(std.perf.now_ns(), NOW) }
+}
+
 const HUB: std.hot.BoxKey<std.sync.Shared<Hub>> = std.hot.box_key<std.sync.Shared<Hub>>()
 
 pub const NOW: std.sync.Ordering = .SeqCst

@@ -52,6 +52,8 @@ The assistant is the one chosen under Default apps. It has been tried with Gemin
 
 While the screen is on, the talk key does nothing else any more. A volume key no longer changes the volume, and the button on a wired headset no longer plays or pauses, in a text field or anywhere else. With the screen off, Red Button does not get the key, and it does what it did before. All other keys work as before.
 
+If the screen goes off while you hold the key, that press ends: the microphone closes at once, and nothing you say after that is typed. What you said before that can be lost too, as the lock screen takes the text field away.
+
 A key is known by the code that Android gives it, so the same key on another keyboard is the talk key too. A key that Android has no code for is known by its scan code, such as "scan 250".
 
 Whatever the talk key is, the broadcasts `android.intent.action.PTT.down` and `.up`, which some phones send for a push-to-talk key, work like it.
@@ -95,7 +97,7 @@ On 90 clips of synthetic speech, two thirds of them with noise added, it got abo
 
 - `app/src/service.blood` gets the keys through an accessibility service, which can also type into a text field without being the keyboard (Android 13).
 - `app/src/key.blood` knows which key is the talk key, sets another one, and decides who gets a key press.
-- `app/src/mic.blood` records on a thread of its own, from the instant of the press.
+- `app/src/mic.blood` records on a thread of its own, from the instant of the press. It stops when the screen goes off, as Android does not report the release then.
 - `app/src/listen.blood` feeds the recognizer while you speak, so that little is left to do when you let go. When the key comes up in a silence, it starts on the end at once and does not wait for the 120 ms.
 - `app/src/brain.blood` decides where the words go, and what a press of the talk key means.
 - `app/src/stream.blood` turns the words that streaming has typed into the newest ones, and knows when to leave the field alone.
@@ -128,7 +130,7 @@ tools/build.sh
 
 It writes `out/red-button-unsigned.apk`. Sign it with a key of your own. Android will not install it over a copy signed with another key.
 
-`tools/build.sh --check` runs the tests that need no phone. Among them, [key_tests.blood](tools/rules/key_tests.blood) puts four keys through every order of presses and releases, while the talk key is set anew, to check that the other keys keep working. [field_tests.blood](tools/rules/field_tests.blood) puts streaming's typing through every order of a few drafts, key presses and cursor moves, to check that it never removes a character that it did not type, apart from the instants listed at the top of that file, and that no word waits while the field can take it.
+`tools/build.sh --check` runs the tests that need no phone. Among them, [key_tests.blood](tools/rules/key_tests.blood) puts four keys through every order of presses and releases, while the talk key is set anew and the screen goes off, to check that the other keys keep working. [hub_tests.blood](tools/rules/hub_tests.blood) checks that a press that the screen ends leaves the next one alone. [field_tests.blood](tools/rules/field_tests.blood) puts streaming's typing through every order of a few drafts, key presses and cursor moves, to check that it never removes a character that it did not type, apart from the instants listed at the top of that file, and that no word waits while the field can take it.
 
 `tools/build.sh --hearing` checks with a recorded voice that streaming shows all your words when you pause. It needs an ARM processor, as the recognizer here is built for one.
 

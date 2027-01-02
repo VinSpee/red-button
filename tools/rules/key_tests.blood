@@ -1,7 +1,7 @@
 //! What a talk key of one's own choice must not do to the other keys, checked by running the app's real
 //! rules (app/src/key.blood) through every order of presses, repeats and releases of four keys, in which
 //! the talk key is also set anew, and setting it ends in every way it can. Keys may be down together, and
-//! come up unseen, as they do when the screen goes off.
+//! come up unseen with the screen off, which ends a talk press by itself (app/src/mic.blood).
 //!
 //! Not covered: two keyboards with the same key down at once, and the service ending while a key is down.
 namespace ptt.key.tests
@@ -29,8 +29,6 @@ struct World {
     down: Vec<Press>
     /// The microphone is on, or the assistant was called, for the press of this key.
     on: Option<u64>
-    /// That key came up, and nobody heard of it.
-    unseen: bool
     times: u64
     wrong: str
 }
@@ -40,7 +38,9 @@ enum Act {
     Down { k: u64 }
     Repeat { k: u64 }
     Up { k: u64 }
-    /// It comes up, and Android does not say so.
+    /// The screen goes off and on again.
+    Dark
+    /// As Dark, and the key comes up meanwhile, which Android does not say.
     Unseen { k: u64 }
     Ask
     Cancel
@@ -60,28 +60,23 @@ fn World.key(mut w: World, k: u64, what: ptt.key.Move) -> ptt.key.Does {
     match does {
         // a second press during the first one changes nothing
         .Press => if w.on is .None { w.on = .Some(k) }
-        .Release | .Set => w.silence()
+        .Release | .Set => w.on = .None
         _ => {}
     }
     does
-}
-
-fn World.silence(mut w: World) {
-    w.on = .None
-    w.unseen = false
 }
 
 fn World.finds(mut w: World, right: bool, rule: str) { if !right && w.wrong == "" { w.wrong = rule.clone() } }
 
 const PASSED_ON: str = "a press of another key reaches the other apps whole"
 const SETS_ONLY: str = "the press that sets the talk key, or is refused, does nothing else"
-const ENDS: str = "a talk press lasts until its key comes up"
+const ENDS: str = "a talk press lasts until its key comes up, seen or not, or the screen goes off"
 
 impl verify.Model<World, Act> for Bounds {
     fn init(m: Self, mut out: Vec<World>) {
         out.push(World {
             gate: ptt.key.Gate.new(ptt.key.RED), now_ms: 1, talk: 0, asks: false, down: [Press.None; 4].to_vec(),
-            on: .None, unseen: false, times: m.times, wrong: "",
+            on: .None, times: m.times, wrong: "",
         })
     }
 
@@ -93,6 +88,7 @@ impl verify.Model<World, Act> for Bounds {
                 out.push(.Unseen { k })
             }
         }
+        if w.on is .Some(_) { out.push(.Dark) }
         if w.times > 0 { out.push(.Ask) }
         if w.asks {
             out.push(.Cancel)
@@ -115,7 +111,6 @@ impl verify.Model<World, Act> for Bounds {
                     }
                 } else if k == w.talk {
                     w.down[k] = .Talks
-                    w.unseen = false
                     w.finds(does is .Press, ENDS)
                 } else {
                     w.down[k] = .Others
@@ -127,9 +122,10 @@ impl verify.Model<World, Act> for Bounds {
                 w.rest(k, w.key(k, .Up))
                 w.down[k] = .None
             }
+            .Dark => w.on = .None
             .Unseen { k } => {
                 w.down[k] = .None
-                if w.on == .Some(k) { w.unseen = true }
+                w.on = .None
             }
             .Ask => {
                 w.times -= 1
@@ -147,7 +143,7 @@ impl verify.Model<World, Act> for Bounds {
             .Red => {
                 w.talk = 0
                 w.gate.talk = ptt.key.RED
-                w.silence()
+                w.on = .None
             }
         }
         .Some(w)
@@ -155,7 +151,7 @@ impl verify.Model<World, Act> for Bounds {
 
     fn check(m: Self, w: World, mut broken: Vec<verify.FailureId>) {
         if w.wrong != "" { broken.push(verify.FailureId.invariant(w.wrong, .Custom("state"))) }
-        if w.on is .Some(k) && !(w.down[k] is .Talks) && !w.unseen { broken.push(verify.FailureId.invariant(ENDS, .Custom("state"))) }
+        if w.on is .Some(k) && !(w.down[k] is .Talks) { broken.push(verify.FailureId.invariant(ENDS, .Custom("state"))) }
         if w.gate.asks(w.now_ms) != w.asks || !w.gate.talk.is(KEYS[w.talk]) { broken.push(verify.FailureId.invariant(SETS_ONLY, .Custom("state"))) }
     }
 }
