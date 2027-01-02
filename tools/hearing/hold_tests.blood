@@ -1,0 +1,40 @@
+//! Streaming mode's words while the key is held, checked with the real recognizer and a recorded voice.
+//! The rule comes from a user's report that streaming held on to the last word until the button was let go:
+//! once the voice pauses, every word said before the pause is shown.
+//!
+//! Not covered: a processor so slow that the recognizer hears again less often, as the clock stands still
+//! here.
+//!
+//! The recording is from President Kennedy's inaugural address of 20 January 1961, which is in the public
+//! domain. `tools/build.sh --hearing` puts it, and the two models, where this runs.
+namespace ears.hold_tests
+
+/// 20 ms of sound.
+const STEP: u64 = 320
+
+/// What was said by the end of each pause, in ms: just before the voice goes on, and at last a second
+/// after the recording ends.
+const SAID: [(u64, str); 4] = [
+    (3280, "and so my fellow americans"),
+    (5360, "and so my fellow americans ask not"),
+    (8160, "and so my fellow americans ask not what your country can do for you"),
+    (12000, "and so my fellow americans ask not what your country can do for you ask what you can do for your country"),
+]
+
+test "at every pause, all the words said before it are shown while the key is held" {
+    // the clock stands still, as the time that a hearing takes decides when the next one may begin
+    provide { std.tasks.PoolTasks, std.sys.SystemFs, std.sys.Clock.Fixed, ears.par.Few(4) } {
+        let m = ears.voice.models("en-ru-uk.tzf.gz", ears.voice.read("silero_vad.onnx.gz")?)?
+        let sound = ears.voice.sound("jfk.wav")?
+        for _ in 0..ears.voice.RATE { sound.push(0.0) }
+        let v = ears.voice.Voice.streaming(m, ears.voice.language_of(m, "en") ?? 0)
+        let at: u64 = 0
+        for (ms, said) in SAID {
+            while at < ms * 16 {
+                let _ = v.hear(m, sound[at..at + STEP])
+                at += STEP
+            }
+            assert std.text.lower(v.words()).replace(",", "").replace(".", "") == said
+        }
+    }
+}

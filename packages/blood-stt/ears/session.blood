@@ -175,6 +175,10 @@ pub fn Session.guess(mut s: Session, m: Models) needs { std.tasks.Tasks, std.sys
 /// Silence for the last 160 ms.
 pub fn Session.at_rest(s: Session) -> bool { s.quiet >= 4 }
 
+/// A `streaming` voice pauses, and all it said was heard whole: if the key came up now, these would be the
+/// words.
+pub fn Session.paused(s: Session) -> bool { s.held && !s.silent && !s.fresh && s.quiet >= PAUSE }
+
 /// More sound (16 kHz, any length): what changed.
 pub fn Session.push(mut s: Session, m: Models, x: [f32]) -> Vec<Event> needs { std.tasks.Tasks, std.sys.Clock } {
     if s.over { return Vec.new() }
@@ -275,7 +279,8 @@ fn Session.relive(mut s: Session, m: Models, from: i64) needs { std.tasks.Tasks 
 /// The words that may still change, told when they do.
 fn Session.show(mut s: Session, m: Models) {
     let l = m.asr.langs[s.lang]
-    let tail = s.after(m)
+    // what only the first pass wrote is not among the words of a voice that was heard whole
+    let tail = if s.paused() { Vec.new() } else { s.after(m) }
     let open = s.open.clone()
     if open.len() > 0 && s.ended { open[0].w = ears.text.cap(open[0].w) }
     let a = s.said(m, open, s.last_end)

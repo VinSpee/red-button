@@ -55,6 +55,8 @@ pub struct Brain {
     pub since: u64
     /// What was heard and is not typed yet.
     pub heard: Vec<Said>
+    /// The last draft of the press that is held.
+    pub newest: str
     pub stream: ptt.stream.Stream
     /// The field in front takes words while they are spoken.
     pub streams: bool
@@ -65,7 +67,7 @@ pub struct Brain {
 pub fn Brain.new(hub: i64, service: u64) -> Brain {
     Brain {
         hub, service, answered: 0, switched: false, pending: "", since: 0,
-        heard: Vec.new(), stream: ptt.stream.Stream.new(), streams: false, style: .Professional,
+        heard: Vec.new(), newest: "", stream: ptt.stream.Stream.new(), streams: false, style: .Professional,
     }
 }
 
@@ -389,13 +391,17 @@ fn Brain.said(mut b: Brain) needs { ns.android.runtime.Jni } fails { ns.android.
 
 /// Types what was heard, for as long as no edit is under way.
 fn Brain.write(mut b: Brain) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
-    if b.heard.len() == 0 { return }
+    let any = b.heard.len() > 0
     while b.heard.len() > 0 && !b.stream.busy() {
         let s = b.heard.remove(0) catch { _ => break }
         if !b.stream.takes(s.press, s.draft, if b.heard.len() > 0 { .Some(b.heard[0].press) } else { .None }) { continue }
+        b.newest = if s.draft { s.text.clone() } else { "" }
         if s.draft { b.write_draft(s.text)? } else { b.write_last(s)? }
     }
-    if b.idle() && b.pending.len() == 0 { b.restore_ime()? }
+    // the field may not have taken all of it (an edit was cut short, text was selected, no cursor was known
+    // yet), and no other draft comes once the voice pauses
+    if b.newest.len() > 0 && !b.stream.busy() { b.write_draft(b.newest)? }
+    if any && b.idle() && b.pending.len() == 0 { b.restore_ime()? }
 }
 
 fn Brain.write_draft(mut b: Brain, text: str) needs { ns.android.runtime.Jni } fails { ns.android.runtime.JavaError } {
