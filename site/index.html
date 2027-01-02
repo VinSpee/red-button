@@ -4,10 +4,10 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>Red Button: hold it, say it, let go</title>
-  <meta name="description" content="Turns the red key on a Unihertz Titan 2 into a talk button. Speech is recognized on the phone and typed where you are.">
+  <meta name="description" content="Turns a key on your Android phone into a talk button. Speech is recognized on the phone and typed where you are.">
   <meta name="theme-color" content="#d8d6d0">
   <meta property="og:title" content="Red Button: hold it, say it, let go">
-  <meta property="og:description" content="A talk button for the Unihertz Titan 2. Your voice stays on the phone.">
+  <meta property="og:description" content="A talk button for Android phones. Your voice stays on the phone.">
   <link rel="canonical" href="https://red-button.vinspee.me/">
   <link rel="icon" type="image/svg+xml" href="favicon.svg">
   <link rel="preload" href="fonts/spline-sans-mono-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
@@ -27,7 +27,7 @@
     <section class="hero" aria-labelledby="h">
       <div class="words">
         <h1 id="h">Hold it.<br>Say it.<br>Let go.</h1>
-        <p class="lead">Red Button turns the red key on a Unihertz Titan 2 into a talk button. Your words are typed right where you are, and your keyboard stays as it is.</p>
+        <p class="lead">Red Button turns a key on your Android phone into a talk button. Your words are typed right where you are, and your keyboard stays as it is.</p>
         <p class="go"><a class="solid" href="#install">Install it</a> <span>Free, open source, Android 13 or later</span></p>
       </div>
 
@@ -58,6 +58,22 @@
       <p class="after">To see the words while you talk, hold the key and say “streaming mode”, or turn on streaming in the app.</p>
     </section>
 
+    <section aria-labelledby="pick">
+      <h2 id="pick">Pick your key</h2>
+      <div class="jobs">
+        <div>
+          <h3>On a Unihertz Titan 2</h3>
+          <p>The red key on the side. That is where Red Button began, and where its name is from. There is nothing to choose.</p>
+        </div>
+        <div>
+          <h3>On any other phone</h3>
+          <p>Open Red Button, press <b>Set the talk key</b>, then press the key you want. That can be a spare side key, a volume key, a wired headset’s button, or a key on a Bluetooth keyboard or clicker.</p>
+        </div>
+      </div>
+      <p class="after">A key you choose gives up its own job: a chosen volume key no longer changes the volume. Choose a key you can spare.</p>
+      <p>Android does not show every key to apps: never the power key, and no key while the screen is off. Some phones keep their extra key to themselves. If nothing happens when you press a key there, pick another.</p>
+    </section>
+
     <section aria-labelledby="cas">
       <h2 id="cas">Casual with friends, proper at work</h2>
       <div class="jobs">
@@ -82,19 +98,19 @@
         <div class="row"><span>Let go, until the words are ready</span><b class="txt">150 to 230 ms</b></div>
         <div class="ticks" aria-hidden="true"><span>0</span><span>0.5</span><span>1 second</span></div>
       </div>
-      <p>Measured on one Titan 2, for two seconds of speech. Longer talk takes up to 400 ms. Of the wait after you let go, 120 ms is on purpose, so that your last word is not cut off.</p>
+      <p>Measured on one Titan 2 Elite, for two seconds of speech. Longer talk takes up to 400 ms. Of the wait after you let go, 120 ms is on purpose, so that your last word is not cut off.</p>
     </section>
 
     <section class="dark" aria-labelledby="stays">
       <h2 id="stays">Your voice stays on the phone</h2>
       <p>The speech model is inside the app, 36 MB in all. The app does not have Android’s internet permission, so it has no way to send your voice anywhere.</p>
-      <p>It works through an accessibility service, and Android will warn you that such a service can see the screen and the keys. This one listens for the red key, and looks at which app is in front, which kinds of windows are open, and where the cursor is in a text field. It does not read what is in them. <a href="https://github.com/VinSpee/red-button#what-the-accessibility-service-can-see">The details, and the code</a>.</p>
+      <p>It works through an accessibility service, and Android will warn you that such a service can see the screen and the keys. This one acts on the key you chose and lets every other key pass. It looks at which app is in front, which kinds of windows are open, and where the cursor is in a text field. It does not read what is in them. <a href="https://github.com/VinSpee/red-button#what-the-accessibility-service-can-see">The details, and the code</a>.</p>
       <p>Your assistant is another matter: what you say to it goes wherever it always goes.</p>
     </section>
 
     <section id="install" aria-labelledby="inst">
       <h2 id="inst">Install</h2>
-      <p>You need a Unihertz Titan 2 and, once, a computer with <a href="https://developer.android.com/tools/releases/platform-tools">adb</a>.</p>
+      <p>You need a phone with Android 13 or later and, once, a computer with <a href="https://developer.android.com/tools/releases/platform-tools">adb</a>.</p>
       <ol>
         <li>
           <h3>Connect the phone</h3>
@@ -103,7 +119,7 @@
         <li>
           <h3>Download two files</h3>
           <p><a class="solid" href="https://github.com/VinSpee/red-button/releases/latest/download/red-button.apk">red-button.apk</a> <a class="line" href="https://github.com/VinSpee/red-button/releases/latest/download/setup.sh">setup.sh</a></p>
-          <p>The script allows the microphone, turns on the service and sets the red key to go straight to the app. It is short. Read it first.</p>
+          <p>The script allows the microphone and turns on the service. On a Unihertz phone it also sets the red key to go straight to the app. It is short. Read it first.</p>
         </li>
         <li>
           <h3>Run two lines in their folder</h3>
@@ -112,8 +128,8 @@ adb shell &lt; setup.sh</code></pre><button type="button" id="copy" hidden>Copy<
           <p>On Windows, use Command Prompt. PowerShell has no <code>&lt;</code>.</p>
         </li>
         <li>
-          <h3>Hold the red button and talk</h3>
-          <p>If nothing happens, check that Red Button is on under Settings, Accessibility.</p>
+          <h3>Hold your key and talk</h3>
+          <p>On a Titan 2 that is the red key. On another phone, open Red Button and press <b>Set the talk key</b> first. If nothing happens, check that Red Button is on under Settings, Accessibility.</p>
         </li>
       </ol>
       <p>To update a copy that you have, download the new red-button.apk and run <code>adb install -r red-button.apk</code>. Your settings stay.</p>
@@ -123,7 +139,8 @@ adb shell &lt; setup.sh</code></pre><button type="button" id="copy" hidden>Copy<
     <section aria-labelledby="lim">
       <h2 id="lim">Before you try it</h2>
       <ul>
-        <li>It has been tried on one phone, a Titan 2. Another phone whose key sends code 401 may work.</li>
+        <li>It has been tried on one phone, a Titan 2 Elite, and in Android’s emulator. On other phones it should work and is untried.</li>
+        <li>It needs a 64-bit ARM processor with the ARMv8.2 dot product instructions, and crashes without them. Phones whose cores are all Cortex-A53 lack them.</li>
         <li>It types English.</li>
         <li>In a test with 90 recorded sentences, most of them with noise, it got about 1 word in 26 wrong. The voices were synthetic, so yours will differ.</li>
         <li>An app that hides its text fields from accessibility services gets the assistant instead of dictation.</li>

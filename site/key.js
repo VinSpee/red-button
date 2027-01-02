@@ -10,7 +10,7 @@ const lines = [
 ]
 // In milliseconds. The pace of the drawn voice is made up.
 const VOICE_STARTS = 250, WORD = 380
-// HEARS, BEHIND and SETTLE are the app as measured on a Titan 2 (README, "How fast it is").
+// HEARS, BEHIND and SETTLE are the app as measured on a Titan 2 Elite (README, "How fast it is").
 // The first step comes as soon as the microphone hears, so that the first word shows within 1.5 s.
 const HEARS = 160, STEP = 320, BEHIND = 800, SETTLE = 200
 let line = 0, pressed, timer
