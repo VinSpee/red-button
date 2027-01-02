@@ -1,0 +1,178 @@
+//! What a talk key of one's own choice must not do to the other keys, checked by running the app's real
+//! rules (app/src/key.blood) through every order of presses, repeats and releases of four keys, in which
+//! the talk key is also set anew, and setting it ends in every way it can. Keys may be down together, and
+//! come up unseen, as they do when the screen goes off.
+//!
+//! Not covered: two keyboards with the same key down at once, and the service ending while a key is down.
+namespace ptt.key.tests
+
+/// The red key, a key with a job of its own, one that Android has no name for, and Back.
+const KEYS: [ptt.key.Key; 4] = [
+    ptt.key.RED,
+    ptt.key.Key { code: 25, scan: 114 },
+    ptt.key.Key { code: 0, scan: 250 },
+    ptt.key.Key { code: 4, scan: 158 },
+]
+const BACK: u64 = 3
+
+/// Who got the press of a key that is down.
+@derive(Copy, Eq, Hash)
+enum Press { None, Others, Talks, Sets }
+
+@derive(Eq, Hash)
+struct World {
+    gate: ptt.key.Gate
+    now_ms: u64
+    /// By the order of KEYS.
+    talk: u64
+    asks: bool
+    down: Vec<Press>
+    /// The microphone is on, or the assistant was called, for the press of this key.
+    on: Option<u64>
+    /// That key came up, and nobody heard of it.
+    unseen: bool
+    times: u64
+    wrong: str
+}
+
+@derive(Copy, Eq, Hash, Show)
+enum Act {
+    Down { k: u64 }
+    Repeat { k: u64 }
+    Up { k: u64 }
+    /// It comes up, and Android does not say so.
+    Unseen { k: u64 }
+    Ask
+    Cancel
+    /// Ten seconds go by.
+    Wait
+    /// "Use the red key".
+    Red
+}
+
+/// How often the talk key may be asked for.
+@derive(Copy)
+struct Bounds { times: u64 }
+
+/// As PttService.on_key_event does it.
+fn World.key(mut w: World, k: u64, what: ptt.key.Move) -> ptt.key.Does {
+    let does = w.gate.key(KEYS[k], what, w.now_ms)
+    match does {
+        // a second press during the first one changes nothing
+        .Press => if w.on is .None { w.on = .Some(k) }
+        .Release | .Set => w.silence()
+        _ => {}
+    }
+    does
+}
+
+fn World.silence(mut w: World) {
+    w.on = .None
+    w.unseen = false
+}
+
+fn World.finds(mut w: World, right: bool, rule: str) { if !right && w.wrong == "" { w.wrong = rule.clone() } }
+
+const PASSED_ON: str = "a press of another key reaches the other apps whole"
+const SETS_ONLY: str = "the press that sets the talk key, or is refused, does nothing else"
+const ENDS: str = "a talk press lasts until its key comes up"
+
+impl verify.Model<World, Act> for Bounds {
+    fn init(m: Self, mut out: Vec<World>) {
+        out.push(World {
+            gate: ptt.key.Gate.new(ptt.key.RED), now_ms: 1, talk: 0, asks: false, down: [Press.None; 4].to_vec(),
+            on: .None, unseen: false, times: m.times, wrong: "",
+        })
+    }
+
+    fn actions(m: Self, w: World, mut out: Vec<Act>) {
+        for k in 0..KEYS.len() {
+            if w.down[k] is .None { out.push(.Down { k }) } else {
+                out.push(.Repeat { k })
+                out.push(.Up { k })
+                out.push(.Unseen { k })
+            }
+        }
+        if w.times > 0 { out.push(.Ask) }
+        if w.asks {
+            out.push(.Cancel)
+            out.push(.Wait)
+        }
+        if w.talk != 0 { out.push(.Red) }
+    }
+
+    fn step(m: Self, was: World, a: Act) -> Option<World> {
+        let w = was.clone()
+        match a {
+            .Down { k } => {
+                let does = w.key(k, .Down)
+                if w.asks {
+                    w.down[k] = .Sets
+                    if k == BACK { w.finds(does is .Take && w.gate.refused is .Some(_), SETS_ONLY) } else {
+                        w.finds(does is .Set, SETS_ONLY)
+                        w.talk = k
+                        w.asks = false
+                    }
+                } else if k == w.talk {
+                    w.down[k] = .Talks
+                    w.unseen = false
+                    w.finds(does is .Press, ENDS)
+                } else {
+                    w.down[k] = .Others
+                    w.finds(does is .Pass, PASSED_ON)
+                }
+            }
+            .Repeat { k } => w.rest(k, w.key(k, .Repeat))
+            .Up { k } => {
+                w.rest(k, w.key(k, .Up))
+                w.down[k] = .None
+            }
+            .Unseen { k } => {
+                w.down[k] = .None
+                if w.on == .Some(k) { w.unseen = true }
+            }
+            .Ask => {
+                w.times -= 1
+                w.asks = true
+                w.gate.ask(w.now_ms)
+            }
+            .Cancel => {
+                w.asks = false
+                w.gate.cancel()
+            }
+            .Wait => {
+                w.asks = false
+                w.now_ms += ptt.key.PATIENCE_MS
+            }
+            .Red => {
+                w.talk = 0
+                w.gate.talk = ptt.key.RED
+                w.silence()
+            }
+        }
+        .Some(w)
+    }
+
+    fn check(m: Self, w: World, mut broken: Vec<verify.FailureId>) {
+        if w.wrong != "" { broken.push(verify.FailureId.invariant(w.wrong, .Custom("state"))) }
+        if w.on is .Some(k) && !(w.down[k] is .Talks) && !w.unseen { broken.push(verify.FailureId.invariant(ENDS, .Custom("state"))) }
+        if w.gate.asks(w.now_ms) != w.asks || !w.gate.talk.is(KEYS[w.talk]) { broken.push(verify.FailureId.invariant(SETS_ONLY, .Custom("state"))) }
+    }
+}
+
+/// The repeats and the release of a press go where the press went.
+fn World.rest(mut w: World, k: u64, does: ptt.key.Does) {
+    match w.down[k] {
+        .Others => w.finds(does is .Pass, PASSED_ON)
+        .Talks => w.finds(!(does is .Pass), ENDS)
+        _ => w.finds(!(does is .Pass | .Press), SETS_ONLY)
+    }
+}
+
+impl verify.Named<Act> for Bounds {
+    fn action_name(m: Self, a: Act) -> str { "$a" }
+}
+
+test "four keys in every order, and the talk key set up to three times" {
+    let _ = verify.spec<Bounds, World, Act>(Bounds { times: 3 }).explore(.{ name: "hold" })
+}

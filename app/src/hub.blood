@@ -33,6 +33,8 @@ pub struct Hub {
     pub chunks: std.sync.Channel<Chunk>
     pub said: std.sync.Channel<Said>
     pub left: std.sync.Channel<Left>
+    /// Asked about every key press; the app's screen has it wait for a new talk key.
+    pub gate: std.sync.Mutex<ptt.key.Gate>
     /// Lets the recording thread look at `target` again.
     pub wake: std.sync.Semaphore
     /// The press being recorded; 0: none.
@@ -64,6 +66,7 @@ pub const NOW: std.sync.Ordering = .SeqCst
 pub fn Hub.new() -> Hub {
     Hub {
         chunks: std.sync.Channel.unbounded<Chunk>(), said: std.sync.Channel.unbounded<Said>(), left: std.sync.Channel.unbounded<Left>(), wake: std.sync.Semaphore.new(0),
+        gate: std.sync.Mutex.new(ptt.key.Gate.new(ptt.key.RED)),
         target: std.sync.Atomic.new(0u64), press: std.sync.Atomic.new(0u64), released: std.sync.Atomic.new(0u64),
         may_stream: std.sync.Atomic.new(false), streams: std.sync.Atomic.new(0u64),
         down_ns: std.sync.Atomic.new(0u64), up_ns: std.sync.Atomic.new(0u64), live_ns: std.sync.Atomic.new(0u64),
@@ -85,10 +88,11 @@ pub fn make_hub() -> i64 {
 
 pub fn drop_hub(move h: std.sync.Shared<Hub>) {
     std.sync.Shared.release_with<Hub>(move h) { move x =>
-        let Hub { chunks, said, left, .. } = move x
+        let Hub { chunks, said, left, gate, .. } = move x
         std.sync.Channel.release(move chunks)
         std.sync.Channel.release(move said)
         std.sync.Channel.release(move left)
+        let _ = std.sync.Mutex.into_inner(move gate)
     }
 }
 
